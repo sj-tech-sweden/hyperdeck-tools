@@ -291,6 +291,22 @@ def test_sync_labels_stores_metadata(integration_client, auth_headers, tmp_path)
     assert stored["labels"][0]["multiview"] == {"row": 0, "column": 1}
 
 
+def test_sync_labels_read_back(integration_client, auth_headers, tmp_path):
+    response = integration_client.get(f"{PREFIX}/sync/labels", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {"labels": [], "updated_at": None}
+
+    integration_client.post(
+        f"{PREFIX}/sync/labels",
+        headers=auth_headers,
+        json={"labels": [{"source": "cam1", "label": "Camera 1", "multiview": None}]},
+    )
+    read_back = integration_client.get(f"{PREFIX}/sync/labels", headers=auth_headers)
+    assert read_back.json()["labels"][0]["source"] == "cam1"
+    assert read_back.json()["labels"][0]["label"] == "Camera 1"
+    assert read_back.json()["updated_at"]
+
+
 def test_router_is_mounted_on_both_services():
     from app.backend import server, wp_server
 

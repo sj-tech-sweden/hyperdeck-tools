@@ -34,6 +34,7 @@ import logging
 import os
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -476,3 +477,23 @@ async def sync_labels(payload: LabelsSyncPayload) -> dict[str, Any]:
     )
     logger.info("Stored %d Stagewire source labels", len(labels))
     return {"status": "ok", "count": len(labels)}
+
+
+@router.get("/sync/labels")
+async def get_sync_labels() -> dict[str, Any]:
+    """Read back the last posted label map so a Link utility can detect edits.
+
+    Without this, a change made to the stored labels (by another Stagewire push
+    or by an operator editing the JSON) is invisible to the link, and the
+    post-sync "sync back?" flow has nothing to compare against. The payload is
+    plain metadata: no secret material is stored alongside it.
+    """
+    try:
+        data = json.loads(Path(STAGEWIRE_LABELS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"labels": [], "updated_at": None}
+    labels = data.get("labels") if isinstance(data, dict) else None
+    return {
+        "labels": labels if isinstance(labels, list) else [],
+        "updated_at": data.get("updated_at") if isinstance(data, dict) else None,
+    }
