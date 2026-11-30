@@ -20,6 +20,9 @@ Environment variables:
     WP_HOST       Web Presenter bind address (default: 0.0.0.0)
     HD_PORT       HyperDeck port (default: 8008)
     WP_PORT       Web Presenter port (default: 8009)
+    STAGEWIRE_INTEGRATION_TOKEN
+                  Bearer token enabling /api/integration/stagewire/* on both
+                  services (unset = integration disabled)
 """
 import argparse
 import os

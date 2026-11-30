@@ -66,7 +66,9 @@ See [docs/using-the-release-workflow.md](docs/using-the-release-workflow.md) for
 
 ## Environment Variables
 
-All configuration is optional. Defaults are suitable for local development.
+All configuration is optional for the operator UI. Defaults are suitable for
+local development; the Stagewire integration API is opt-in via
+`STAGEWIRE_INTEGRATION_TOKEN` and fails closed when it is unset.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -75,6 +77,7 @@ All configuration is optional. Defaults are suitable for local development.
 | `HYPERDECK_RELOAD` | `false` | Auto-reload on code changes (set to `true` during development) |
 | `HYPERDECK_CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins (restrict in production) |
 | `HYPERDECK_CORS_CREDENTIALS` | `true` | Allow CORS credentials (cookies, auth headers) |
+| `STAGEWIRE_INTEGRATION_TOKEN` | unset (integration disabled) | Bearer token required by `/api/integration/stagewire/*` on both services; see [docs/stagewire-integration.md](docs/stagewire-integration.md) |
 
 ### Example: development with auto-reload
 

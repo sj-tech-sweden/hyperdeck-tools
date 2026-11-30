@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
 from app.backend.utils import setup_logging
 
@@ -57,6 +58,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+# Authenticated Stagewire integration routes are mounted on both services, so
+# callers need only one base URL even when one of the two UIs is offline.
+app.include_router(stagewire_integration_router)
 
 
 app.add_middleware(

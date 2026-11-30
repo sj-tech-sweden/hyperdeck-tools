@@ -1,8 +1,11 @@
 import asyncio
 import ipaddress
 import socket
+from typing import Any
 
 import psutil
+
+from app.backend.wp_control import WP_PORT, check_connectivity, get_identity
 
 
 def get_active_interface_network():
@@ -91,3 +94,42 @@ async def discover_hyperdecks():
         "subnet_scanned": str(network),
         "found": results
     }
+
+
+async def discover_web_presenters() -> dict[str, Any]:
+    """Scan the local subnet for Web Presenters on the control port.
+
+    This is the shared implementation behind both the Web Presenter UI route
+    and the Stagewire integration API, so there is only one subnet scanner per
+    device type. Identity lookups are best-effort: a device that answers the
+    port probe but not IDENTITY is still reported with a generic model.
+    """
+    network = get_active_interface_network()
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    async def _check(ip_str: str) -> None:
+        if ip_str in seen:
+            return
+        seen.add(ip_str)
+        if await check_connectivity(ip_str, port=WP_PORT, timeout=0.5):
+            try:
+                identity = await get_identity(ip_str, port=WP_PORT)
+                found.append({
+                    "ip": ip_str,
+                    "model": identity.get("Model", "Unknown"),
+                    "label": identity.get("Label", ""),
+                    "unique_id": identity.get("Unique ID", ""),
+                })
+            except Exception:
+                found.append({"ip": ip_str, "model": "Unknown", "label": "", "unique_id": ""})
+
+    hosts = [str(ip) for ip in network.hosts()]
+    semaphore = asyncio.Semaphore(150)
+
+    async def _bounded(ip_str: str) -> None:
+        async with semaphore:
+            await _check(ip_str)
+
+    await asyncio.gather(*[_bounded(ip) for ip in hosts], return_exceptions=True)
+    return {"found": found, "subnet": str(network), "scanned": len(hosts)}

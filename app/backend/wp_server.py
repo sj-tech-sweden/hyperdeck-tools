@@ -19,12 +19,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.backend.discovery import get_active_interface_network
+from app.backend.discovery import discover_web_presenters
+from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write, setup_logging
 from app.backend.wp_audit import log_wp_apply
 from app.backend.wp_control import (
     WP_PORT,
-    check_connectivity,
     get_audio_settings,
     get_identity,
     get_network,
@@ -104,6 +104,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Web Presenter Tools", lifespan=lifespan)
+
+# Same authenticated integration surface as the HyperDeck service (see
+# app/backend/stagewire_integration.py for the auth and redaction contract).
+app.include_router(stagewire_integration_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -248,34 +252,12 @@ async def delete_presenter(name: str):
 
 @app.get("/api/wp/discover")
 async def discover_presenters():
-    """Scan the local subnet for Blackmagic Web Presenters on port 9977."""
-    network = get_active_interface_network()
-    found = []
-    seen: set[str] = set()
+    """Scan the local subnet for Blackmagic Web Presenters on port 9977.
 
-    async def _check(ip_str: str) -> None:
-        if ip_str in seen:
-            return
-        seen.add(ip_str)
-        if await check_connectivity(ip_str, port=WP_PORT, timeout=0.5):
-            try:
-                identity = await get_identity(ip_str, port=WP_PORT)
-                found.append({
-                    "ip": ip_str,
-                    "model": identity.get("Model", "Unknown"),
-                    "label": identity.get("Label", ""),
-                })
-            except Exception:
-                found.append({"ip": ip_str, "model": "Unknown", "label": ""})
-
-    hosts = [str(ip) for ip in network.hosts()]
-    semaphore = asyncio.Semaphore(150)
-    async def _bounded(ip_str: str) -> None:
-        async with semaphore:
-            await _check(ip_str)
-
-    await asyncio.gather(*[_bounded(ip) for ip in hosts], return_exceptions=True)
-    return {"found": found, "subnet": str(network), "scanned": len(hosts)}
+    The scan itself lives in discovery.py so the Stagewire integration API can
+    reuse the exact same mechanism.
+    """
+    return await discover_web_presenters()
 
 
 # --- State & SSE Routes ---
