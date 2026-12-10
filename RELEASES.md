@@ -1,5 +1,19 @@
 # Release Notes
 
+## [0.5.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.4.5...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **stagewire:** add authenticated integration API ([#180](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/180)) ([2d15279](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/2d15279044599e287a15e9bb99e2a52e3cc7de50))
+* **stagewire:** expose stored labels for telemetry read-back ([#182](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/182)) ([f938e6c](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/f938e6cf9ce358609d49ea81cc9f602d3176b2bf))
+
+
+### Bug Fixes
+
+* **release:** use RELEASE_PLEASE_TOKEN PAT for write actions ([7dfa6e8](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/7dfa6e880421921eb079a7dc1041c2537240f837))
+* **release:** use RELEASE_PLEASE_TOKEN PAT for write actions ([16c3f85](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/16c3f853b569b25116b0f46ca89a5c36f651787d))
+
 ## v0.4.0 — Web Presenter Control
 
 Adds a full Web Presenter control layer: device discovery, stream profiles with
