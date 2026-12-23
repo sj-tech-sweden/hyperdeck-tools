@@ -46,3 +46,9 @@ def test_program_files_are_found_from_any_folder():
 
 def test_youtube_sign_in_asks_only_for_the_youtube_scope():
     assert wp_server.YOUTUBE_SCOPES == "https://www.googleapis.com/auth/youtube"
+
+
+def test_page_loads_nothing_from_the_internet():
+    for page in (ROOT / "app" / "frontend").glob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        assert not re.findall(r"<(?:script|link|img)[^>]*(?:src|href)=[\"'](?:https?:)?//[^\"']*", html), page

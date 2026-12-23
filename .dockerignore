@@ -11,6 +11,10 @@ docs/
 renovate.json
 pyproject.toml
 requirements-dev.txt
+node_modules/
+package.json
+package-lock.json
+styles/
 
 # Local settings and secrets must never end up in an image
 app/backend/config.json

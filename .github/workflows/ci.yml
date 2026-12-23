@@ -17,6 +17,19 @@ jobs:
       - run: pip install ruff
       - run: ruff check app/ tests/
 
+  styles:
+    name: Styles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm run build:css
+      - name: app.css matches the classes used in the page
+        run: git diff --exit-code --stat app/frontend/app.css || { echo "Run npm run build:css and commit app/frontend/app.css."; exit 1; }
+
   test:
     name: Test
     runs-on: ubuntu-latest

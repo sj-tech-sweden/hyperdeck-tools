@@ -1,0 +1,4 @@
+/* Source of app/frontend/app.css. After changing classes in the page, run:
+   npm ci && npm run build:css */
+@import "tailwindcss" source(none);
+@source "../app/frontend/*.{html,js}";

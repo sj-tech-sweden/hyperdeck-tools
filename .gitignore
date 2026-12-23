@@ -17,6 +17,7 @@ env/
 htmlcov/
 
 # Build/distribution artifacts
+node_modules/
 build/
 dist/
 *.egg-info/

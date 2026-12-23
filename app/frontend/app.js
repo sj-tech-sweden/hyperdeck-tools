@@ -6402,7 +6402,6 @@ function closeGuideModal() {
 
 // --- Init & Service Detection ---
 async function _detectServices() {
-    const tabEl = document.getElementById('app-tabs');
     const hdTab = document.getElementById('tab-hyperdeck');
     const wpTab = document.getElementById('tab-webpresenter');
 
@@ -6434,14 +6433,6 @@ async function _detectServices() {
                 hdTab.style.display = '';
             }
         } catch (_) {}
-    }
-
-    // If only one service, hide tab bar
-    const visibleCount = [servicesAvailable.hyperdeck, servicesAvailable.webpresenter].filter(Boolean).length;
-    if (visibleCount <= 1) {
-        tabEl.style.display = 'none';
-    } else {
-        tabEl.style.display = '';
     }
 
     if (activeTab === 'hyperdeck' && !servicesAvailable.hyperdeck) activeTab = 'webpresenter';
