@@ -1,6 +1,7 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["real_login: use the real password check instead of treating every request as logged in"]
 
 [tool.ruff]
 target-version = "py312"

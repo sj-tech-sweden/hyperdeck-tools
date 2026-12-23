@@ -10,6 +10,8 @@ from typing import Any
 
 from app.backend.paths import data_path
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_LOG_DIR = "/var/log/hyperdeck-tools"
 
 
@@ -61,6 +63,31 @@ def setup_logging(service_name: str, default_log_dir: str = DEFAULT_LOG_DIR) -> 
             f"[logging] file logging unavailable at {log_dir}: {exc}",
             file=sys.stderr,
         )
+
+
+def restrict_data_file_permissions() -> None:
+    """Let only the service account read files that can hold passwords or stream keys.
+
+    New JSON files are already private, because ``atomic_json_write`` starts from
+    a private temporary file. This covers files written by earlier versions.
+    """
+    for name in (
+        "active_stream.json",
+        "auth.json",
+        "config.json",
+        "schedule.json",
+        "stream_profiles.json",
+        "wp_apply_log.jsonl",
+        "wp_pending_changes.json",
+        "youtube_config.json",
+    ):
+        path = data_path(name)
+        try:
+            os.chmod(path, 0o600)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Could not restrict who can read %s: %s", path, exc)
 
 
 def atomic_json_write(file_path: str, data: Any) -> None:

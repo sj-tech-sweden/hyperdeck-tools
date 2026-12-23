@@ -2,8 +2,10 @@
 
 Uploads files to NFS shares by auto-mounting the share on demand and keeping
 it mounted so the WebUI folder browser can navigate it. Mounting requires root
-privileges; when the backend runs as a non-root user it invokes
-``mount``/``umount`` via ``sudo`` (see deploy/hyperdeck-tools.sudoers).
+privileges, so it goes through ``scripts/hyperdeck-nfs-mount``. That helper only
+mounts directly under ``/mnt``, and ``update.sh`` installs it. When the backend
+runs as a non-root user it calls the helper via ``sudo`` (see
+deploy/hyperdeck-tools.sudoers).
 """
 
 import logging
@@ -14,6 +16,8 @@ import threading
 
 logger = logging.getLogger(__name__)
 
+MOUNT_HELPER = "/usr/local/libexec/hyperdeck-nfs-mount"
+
 PLUGIN_LABEL = "NFS Share"
 PLUGIN_DESCRIPTION = "Upload files to an NFS share (auto-mount on demand)"
 PLUGIN_STORAGE_TYPE = "nfs"
@@ -21,7 +25,7 @@ PLUGIN_CONFIG_FIELDS = [
     {"key": "server", "label": "NFS Server Address", "type": "text", "required": True, "default": ""},
     {"key": "share", "label": "Export Path", "type": "text", "required": True, "default": "/export"},
     {
-        "key": "mount_point", "label": "Local Mount Point", "type": "text",
+        "key": "mount_point", "label": "Local Mount Point (directly under /mnt)", "type": "text",
         "required": True, "default": "/mnt/hyperdeck_nfs",
     },
     {
@@ -45,7 +49,7 @@ def _get_mount_lock(mount_point: str) -> threading.Lock:
 def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
     """Run a command, prefixing with sudo when not running as root."""
     if os.geteuid() != 0:
-        cmd = ["sudo", *cmd]
+        cmd = ["sudo", "-n", *cmd]
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
@@ -75,19 +79,16 @@ def ensure_mounted(config: dict) -> bool:
     if _is_mounted(mount_point):
         return True
 
-    os.makedirs(mount_point, exist_ok=True)
-
     if shutil.which("mount.nfs") is None:
         raise RuntimeError(
             "NFS client helper 'mount.nfs' is missing; install nfs-common "
             "(Debian/Raspberry Pi OS)."
         )
 
-    cmd = ["mount", "-t", "nfs"]
-    if options:
-        cmd.extend(["-o", options])
-    cmd.extend([f"{server}:{share}", mount_point])
+    if not os.path.exists(MOUNT_HELPER):
+        raise RuntimeError("The NFS mount helper is not installed. Run ./update.sh, or see docs/nfs-auto-mount.md.")
 
+    cmd = [MOUNT_HELPER, "mount", server, share, mount_point, options]
     try:
         result = _run(cmd)
     except subprocess.TimeoutExpired:
@@ -107,9 +108,7 @@ def ensure_unmounted(mount_point: str) -> bool:
     if not _is_mounted(mount_point):
         return True
     try:
-        result = _run(["umount", "-f", mount_point])
-        if result.returncode != 0:
-            result = _run(["umount", mount_point])
+        result = _run([MOUNT_HELPER, "unmount", mount_point])
         return result.returncode == 0
     except Exception:
         return False

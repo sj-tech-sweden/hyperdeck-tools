@@ -15,15 +15,17 @@ from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.backend import auth
+from app.backend.auth import AccessMiddleware
+from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.paths import data_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
-from app.backend.utils import setup_logging
+from app.backend.utils import restrict_data_file_permissions, setup_logging
 
 logger = logging.getLogger(__name__)
 setup_logging("hyperdeck")
@@ -46,14 +48,12 @@ def log_command(command: str, host: str, deck_name: str = "", success: bool = Tr
     if len(_command_audit_log) > _COMMAND_AUDIT_MAX:
         _command_audit_log.pop(0)
 
-CORS_ORIGINS = [o.strip() for o in os.environ.get("HYPERDECK_CORS_ORIGINS", "*").split(",") if o.strip()]
-CORS_ALLOW_CREDENTIALS = os.environ.get("HYPERDECK_CORS_CREDENTIALS", "true").lower() == "true"
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.backend.core_daemon import start_background_monitor, stop_background_monitor
     from app.backend.transfer_log import reconcile_in_progress_transfers
+    restrict_data_file_permissions()
     reconcile_in_progress_transfers()
     start_background_monitor()
     yield
@@ -65,15 +65,8 @@ app = FastAPI(lifespan=lifespan)
 # Authenticated Stagewire integration routes are mounted on both services, so
 # callers need only one base URL even when one of the two UIs is offline.
 app.include_router(stagewire_integration_router)
-
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
-    allow_credentials=CORS_ALLOW_CREDENTIALS,
-    allow_headers=["*"],
-    allow_methods=["*"],
-)
+app.include_router(auth_router)
+app.add_middleware(AccessMiddleware)
 
 
 @app.exception_handler(ConfigUnreadableError)
@@ -805,7 +798,7 @@ async def apply_scoped_slate_metadata_for_record(deck_name: str, host: str) -> l
         send_hyperdeck_command,
     )
 
-    config = await get_config()
+    config = _load_config()
     schedule = load_schedule()
 
     event_id = ""
@@ -1066,6 +1059,13 @@ async def upload_plugin_source_file(plugin_name: str, file: UploadFile = File(..
 
 # --- Storage Plugin System ---
 
+def _saved_storage_destination(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the saved destination that a request with an ``id`` refers to."""
+    from app.backend.storage_plugin_manager import load_storage_destinations
+    dest_id = str(payload.get("id") or "")
+    return next((d for d in load_storage_destinations() if dest_id and d.get("id") == dest_id), None)
+
+
 @app.get("/api/storage-plugins")
 async def list_storage_plugins():
     """List available storage plugin manifests."""
@@ -1076,22 +1076,26 @@ async def list_storage_plugins():
 @app.post("/api/storage-plugins/{storage_type}/test")
 async def test_storage_plugin_connection(storage_type: str, payload: dict[str, Any]):
     """Test connectivity for a storage plugin configuration."""
-    from app.backend.storage_plugin_manager import test_storage_connection
-    config = payload.get("config", {})
+    from app.backend.storage_plugin_manager import restore_saved_secrets, test_storage_connection
+    config = restore_saved_secrets(storage_type, payload.get("config", {}), _saved_storage_destination(payload))
     return test_storage_connection(storage_type, config)
 
 
 @app.get("/api/storage-destinations")
 async def list_storage_destinations():
     """List configured storage destinations."""
-    from app.backend.storage_plugin_manager import get_all_queue_status, load_storage_destinations
+    from app.backend.storage_plugin_manager import (
+        get_all_queue_status,
+        load_storage_destinations,
+        mask_destination_secrets,
+    )
     destinations = load_storage_destinations()
     queue_status = get_all_queue_status()
     enriched = []
     for dest in destinations:
         dest_id = dest.get("id", "")
         enriched.append({
-            **dest,
+            **mask_destination_secrets(dest),
             "queue_status": queue_status.get(dest_id, {"pending": 0, "active": 0, "completed": 0, "failed": 0}),
         })
     return {"storage_destinations": enriched}
@@ -1100,6 +1104,8 @@ async def list_storage_destinations():
 @app.post("/api/storage-destinations")
 async def save_storage_destination(payload: dict[str, Any]):
     """Add or update a storage destination in config."""
+    from app.backend.storage_plugin_manager import restore_saved_secrets
+
     dest_id = str(payload.get("id", "")).strip()
     plugin_type = str(payload.get("plugin_type", "")).strip()
     label = str(payload.get("label", "")).strip()
@@ -1127,6 +1133,8 @@ async def save_storage_destination(payload: dict[str, Any]):
     def _save(current: dict[str, Any]) -> None:
         destinations = current["storage_destinations"]
         existing_idx = next((i for i, d in enumerate(destinations) if d.get("id") == dest_id), None)
+        existing = destinations[existing_idx] if existing_idx is not None else None
+        storage_dest["config"] = restore_saved_secrets(plugin_type, config, existing)
         if existing_idx is not None:
             destinations[existing_idx] = storage_dest
         else:
@@ -1155,8 +1163,9 @@ async def list_sharepoint_sites(payload: dict[str, Any]):
     """
     try:
         from app.backend.plugins.storage.sharepoint import _get_access_token, _list_sites
+        from app.backend.storage_plugin_manager import restore_saved_secrets
 
-        config = payload.get("config", {})
+        config = restore_saved_secrets("sharepoint", payload.get("config", {}), _saved_storage_destination(payload))
         try:
             token = _get_access_token(config)
         except Exception as e:
@@ -1179,19 +1188,35 @@ async def get_storage_destination_queue(dest_id: str):
 
 
 # --- HyperDeck Control & Config Routes (Brought back in) ---
-@app.get("/api/config")
-async def get_config():
+def _load_config() -> dict[str, Any]:
     # Always read from disk: the Web Presenter service writes to the same file.
     return normalize_config_payload(read_config(CONFIG_FILE))
 
+
+@app.get("/api/config")
+async def get_config():
+    from app.backend.storage_plugin_manager import mask_destination_secrets
+    config = _load_config()
+    config["storage_destinations"] = [mask_destination_secrets(d) for d in config["storage_destinations"]]
+    return config
+
 @app.post("/api/config")
 async def save_config(config: dict):
+    from app.backend.storage_plugin_manager import restore_saved_secrets
+
     def _merge(current: dict[str, Any]) -> None:
         payload = dict(config or {})
         slate = payload.pop("slate_metadata", None)
         if isinstance(slate, dict):
             # Merge by scope, so saving the global fields keeps per-deck metadata.
             current["slate_metadata"].update(slate)
+        if isinstance(payload.get("storage_destinations"), list):
+            saved = {d.get("id"): d for d in current["storage_destinations"]}
+            destinations = [dict(d) for d in payload["storage_destinations"] if isinstance(d, dict)]
+            for dest in destinations:
+                plugin_type = str(dest.get("plugin_type", ""))
+                dest["config"] = restore_saved_secrets(plugin_type, dest.get("config"), saved.get(dest.get("id")))
+            payload["storage_destinations"] = destinations
         current.update(payload)
 
     normalized = update_config(CONFIG_FILE, _merge, normalize_config_payload)
@@ -1223,7 +1248,7 @@ async def get_audit_log(limit: int = 50):
 @app.get("/api/health")
 async def health_check():
     from app.backend.core_daemon import _monitor_task, global_deck_state_cache
-    config = await get_config()
+    config = _load_config()
     decks = config.get("hyperdecks", {})
     connected = sum(1 for v in global_deck_state_cache.values() if v.get("connected"))
     return {
@@ -1237,7 +1262,7 @@ async def health_check():
 @app.get("/api/disk-space")
 async def get_disk_space():
     import shutil
-    config = await get_config()
+    config = _load_config()
     destinations = config.get("destinations", [])
     results = []
     for dest in destinations:
@@ -1260,14 +1285,15 @@ async def get_disk_space():
     return {"destinations": results}
 
 @app.get("/api/events")
-async def sse_events():
+async def sse_events(request: Request):
     import json as _json
 
     from app.backend.core_daemon import global_deck_state_cache
 
     async def event_generator():
         last_state = {}
-        while True:
+        # Stop when the password changes, not only when the page is closed.
+        while auth.is_authenticated(request):
             current_state = dict(global_deck_state_cache)
             if current_state != last_state:
                 last_state = current_state
@@ -1287,7 +1313,7 @@ async def discover_devices():
 async def get_deck_states():
     # Return live daemon state when available, otherwise expose configured decks as offline placeholders.
     from app.backend.core_daemon import global_deck_state_cache
-    config = await get_config()
+    config = _load_config()
     schedule = load_schedule()
     hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
     per_deck_resolutions: dict[str, Any] = {}
@@ -1370,7 +1396,7 @@ async def get_deck_states():
 
 async def _load_all_deck_hosts() -> dict[str, str]:
     """Return the name→host mapping from the persisted config."""
-    config = await get_config()
+    config = _load_config()
     hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
     return {str(name).strip(): str(host).strip() for name, host in hyperdecks.items()}
 
@@ -1378,7 +1404,7 @@ async def _load_all_deck_hosts() -> dict[str, str]:
 async def _get_deck_port(host: str) -> int:
     """Return the TCP port for a specific host from config, defaulting to 9993."""
     from app.backend.hyperdeck_control import HYPERDECK_PORT, parse_deck_host_port
-    config = await get_config()
+    config = _load_config()
     hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
     for deck_value in hyperdecks.values():
         parsed_host, parsed_port = parse_deck_host_port(deck_value)
@@ -1681,7 +1707,7 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
     if any(part in local_filename for part in ("/", "\\", "..")):
         raise HTTPException(status_code=400, detail="local_filename must be a plain filename.")
 
-    config = await get_config()
+    config = _load_config()
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         raise HTTPException(status_code=400, detail="No destination folders configured.")
@@ -1775,7 +1801,7 @@ async def preview_deck_recording_transfer(host: str, payload: dict[str, Any]):
     if any(part in remote_filename for part in ("/", "\\", "..")):
         raise HTTPException(status_code=400, detail="remote_filename must be a plain filename.")
 
-    config = await get_config()
+    config = _load_config()
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         raise HTTPException(status_code=400, detail="No destination folders configured.")
@@ -2170,7 +2196,7 @@ async def apply_settings_to_multiple_decks(payload: dict[str, Any]):
 
 @app.get("/api/control/settings-groups")
 async def get_settings_groups():
-    config = await get_config()
+    config = _load_config()
     groups = (config.get("settings_groups") or {}) if isinstance(config, dict) else {}
     return {"groups": groups}
 
@@ -2242,7 +2268,7 @@ async def apply_settings_group(group_name: str):
     if not name:
         raise HTTPException(status_code=400, detail="group_name is required.")
 
-    config = await get_config()
+    config = _load_config()
     groups = (config.get("settings_groups") or {}) if isinstance(config, dict) else {}
     group = groups.get(name)
     if not isinstance(group, dict):

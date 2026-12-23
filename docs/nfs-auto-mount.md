@@ -8,8 +8,15 @@ folder browser can navigate it.
 
 ## Why mounts need root
 
-`mount`/`umount` require root privileges. The backend therefore mounts via
-`sudo` whenever it is not already running as root.
+Mounting requires root privileges. The backend therefore uses a small helper,
+`/usr/local/libexec/hyperdeck-nfs-mount`, and calls it with `sudo` whenever it is
+not already running as root.
+
+The helper refuses anything other than an NFS share mounted directly under
+`/mnt`, such as `/mnt/hyperdeck_nfs`. It always adds `nosuid,nodev,noexec`, and
+only accepts common NFS mount options. To use a folder anywhere else, mount the
+share yourself, for example in `/etc/fstab`. The plugin uses a share that is
+already mounted as it is.
 
 The Linux NFS userspace helper is also required. On Raspberry Pi OS / Debian,
 install it with `sudo apt install nfs-common`; `mount.nfs` is provided by that
@@ -18,9 +25,10 @@ missing on Debian-based systems.
 
 ### Option A — keep the service as a limited user (recommended)
 
-Grant the service account passwordless sudo for just the mount binaries:
+`update.sh` installs the helper. Then allow the service account to run it:
 
 ```bash
+sudo install -D -o root -g root -m 0755 scripts/hyperdeck-nfs-mount /usr/local/libexec/hyperdeck-nfs-mount
 sudo install -m 0440 deploy/hyperdeck-tools.sudoers /etc/sudoers.d/hyperdeck-tools
 sudo visudo -c
 ```
@@ -28,9 +36,14 @@ sudo visudo -c
 The shipped file assumes the service runs as `sj-tech`; edit the username to
 match your `hyperdeck-tools.service` `User=`.
 
+Earlier versions of this file allowed `mount` and `umount` directly, which let
+the service account take over the machine. `update.sh` replaces that rule in
+`/etc/sudoers.d/hyperdeck-tools`. If you put it in another file, remove it there.
+
 ### Option B — run the service as root
 
-Set `User=root` in `hyperdeck-tools.service`. No sudoers rule is required, at
+Set `User=root` in `hyperdeck-tools.service`. The helper must still be
+installed, but no sudoers rule is required, at
 the cost of running the whole process as root.
 
 ## Browsing NFS shares

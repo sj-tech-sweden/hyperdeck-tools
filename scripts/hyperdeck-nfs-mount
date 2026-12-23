@@ -1,0 +1,90 @@
+#!/bin/bash
+# Mount or unmount an NFS share for HyperDeck Tools. Runs as root through sudo.
+#
+# The service account may run this with any arguments, so nothing it passes can
+# be trusted: shares are only mounted directly under /mnt, and always without
+# setuid programs, device files or executables.
+set -euo pipefail
+set -f  # Never expand wildcards in arguments.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+readonly MOUNT_ROOT="/mnt"
+readonly SAFE_OPTIONS="nosuid,nodev,noexec"
+readonly OPTION_PATTERN='^(rw|ro|soft|softerr|hard|intr|nointr|async|sync|noatime|nodiratime|relatime|lock|nolock|ac|noac|cto|nocto|tcp|udp|resvport|noresvport|nosuid|nodev|noexec|_netdev|(timeo|retrans|retry|rsize|wsize|port|mountport|nconnect|actimeo|acregmin|acregmax|acdirmin|acdirmax|minorversion)=[0-9]+|(vers|nfsvers|mountvers)=[0-9.]+|(proto|mountproto)=(tcp|udp)6?|sec=(sys|krb5|krb5i|krb5p)|lookupcache=(all|none|pos|positive))$'
+
+fail() {
+  echo "$*" >&2
+  exit 2
+}
+
+usage() {
+  fail "Usage: $0 mount SERVER EXPORT MOUNT_POINT [OPTIONS] | unmount MOUNT_POINT"
+}
+
+check_mount_point() {
+  local name="${mount_point#"$MOUNT_ROOT"/}"
+  if [ "$mount_point" != "$MOUNT_ROOT/$name" ] || [[ ! "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+    fail "The mount point must be a folder directly under $MOUNT_ROOT, such as $MOUNT_ROOT/hyperdeck_nfs."
+  fi
+  [ "$name" != "hyperdeck-usb" ] || fail "$mount_point is reserved for USB drives."
+
+  # Only root may be able to rename root's folders in /mnt. Otherwise the folder
+  # could be swapped for a link to a system folder while this script runs.
+  local owner mode
+  owner="$(stat -c %u "$MOUNT_ROOT")"
+  mode="$((8#$(stat -c %a "$MOUNT_ROOT")))"
+  if [ -L "$MOUNT_ROOT" ] || [ "$owner" -ne 0 ] || { ((mode & 8#022)) && ! ((mode & 8#1000)); }; then
+    fail "$MOUNT_ROOT must belong to root, and have the sticky bit when others can write to it."
+  fi
+}
+
+mount_share() {
+  local server="$1" export_path="$2" options="$3" option previous_owner
+  [[ "$server" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])$ ]] || fail "Invalid NFS server address."
+  [[ "$export_path" =~ ^/[^[:cntrl:]]*$ ]] || fail "The export path must start with /."
+  local IFS=,
+  for option in $options; do
+    [[ "$option" =~ $OPTION_PATTERN ]] || fail "The mount option '$option' is not allowed."
+  done
+  unset IFS
+
+  if mountpoint -q "$mount_point"; then
+    fail "$mount_point is already in use by another mount."
+  fi
+  [ -e "$mount_point" ] || [ -L "$mount_point" ] || mkdir -m 0755 -- "$mount_point"
+  previous_owner="$(stat -c %u -- "$mount_point")"
+  # Take ownership before checking the type, so that it cannot change afterwards.
+  chown -h root -- "$mount_point"
+  if [ -L "$mount_point" ] || [ ! -d "$mount_point" ]; then
+    fail "$mount_point is not a folder."
+  fi
+  if ! mount -t nfs -o "${options:+$options,}$SAFE_OPTIONS" -- "$server:$export_path" "$mount_point"; then
+    chown -- "$previous_owner" "$mount_point"
+    exit 1
+  fi
+}
+
+unmount_share() {
+  mountpoint -q "$mount_point" || return 0
+  case "$(findmnt -n -o FSTYPE --mountpoint "$mount_point" | tail -n 1)" in
+    nfs|nfs4) ;;
+    *) fail "$mount_point is not an NFS share." ;;
+  esac
+  umount -f -- "$mount_point" || umount -- "$mount_point"
+}
+
+case "${1:-}" in
+  mount)
+    [ "$#" -ge 4 ] && [ "$#" -le 5 ] || usage
+    mount_point="$4"
+    check_mount_point
+    mount_share "$2" "$3" "${5:-}"
+    ;;
+  unmount)
+    [ "$#" -eq 2 ] || usage
+    mount_point="$2"
+    check_mount_point
+    unmount_share
+    ;;
+  *) usage ;;
+esac

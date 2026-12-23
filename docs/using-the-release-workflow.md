@@ -101,6 +101,7 @@ docker run -d \
 ```
 
 - Open `http://localhost:8008` for HyperDecks and `http://localhost:8009` for Web Presenters.
+  The first person to open the page chooses the [password](../README.md#password-and-access).
 - `/data` holds all settings, schedules, uploads and logs. Keep it on a volume, or they
   are lost when the container is replaced.
 - Choose `/mnt/recordings` as the destination folder in the app.

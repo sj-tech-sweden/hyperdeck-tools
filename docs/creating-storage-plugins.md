@@ -172,7 +172,7 @@ Storage destinations are stored in `config.json`:
 | Plugin | Type | Description |
 | --- | --- | --- |
 | `smb` | SMB/CIFS | Upload files to Windows file shares or Samba servers (pure Python, no mounting) |
-| `nfs` | NFS | Upload files to NFS shares (auto-mount/unmount, requires root) |
+| `nfs` | NFS | Upload files to NFS shares (auto-mount, see [NFS auto-mount](nfs-auto-mount.md)) |
 | `s3` | Amazon S3 | Upload files to an S3-compatible bucket |
 | `sharepoint` | SharePoint / OneDrive | Upload files to SharePoint or OneDrive via Microsoft Graph API |
 | `nextcloud` | Nextcloud | Upload files to a Nextcloud server via WebDAV |

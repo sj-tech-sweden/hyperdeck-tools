@@ -111,6 +111,38 @@ def _parse_config_fields_ast(node: ast.List | ast.Tuple) -> list[dict[str, Any]]
     return fields
 
 
+# Shown instead of a saved password. Sending it back means "keep the saved one".
+SECRET_MASK = "********"
+_SECRET_KEY_PATTERN = re.compile(r"password|passphrase|secret|token", re.IGNORECASE)
+
+
+def _secret_keys(plugin_type: str, config: dict[str, Any]) -> set[str]:
+    """Return which fields are secret, by manifest and, for unknown fields, by name."""
+    keys = {key for key in config if _SECRET_KEY_PATTERN.search(key)}
+    if re.fullmatch(r"[a-zA-Z0-9_]+", plugin_type):
+        manifest = read_storage_plugin_manifest(plugin_type) or {}
+        keys.update(f["key"] for f in manifest.get("config_fields", []) if f["type"] == "password")
+    return keys
+
+
+def mask_destination_secrets(dest: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a storage destination that is safe to send to a browser."""
+    config = dict(dest.get("config") or {})
+    for key in _secret_keys(str(dest.get("plugin_type", "")), config):
+        if config.get(key):
+            config[key] = SECRET_MASK
+    return {**dest, "config": config}
+
+
+def restore_saved_secrets(plugin_type: str, config: Any, saved: dict[str, Any] | None) -> dict[str, Any]:
+    """Return *config* with every masked value replaced by the saved one."""
+    saved_config = (saved.get("config") or {}) if saved and saved.get("plugin_type") == plugin_type else {}
+    return {
+        key: saved_config.get(key, "") if value == SECRET_MASK else value
+        for key, value in dict(config or {}).items()
+    }
+
+
 def load_storage_plugin_module(storage_type: str):
     """Dynamically load a storage plugin module by type name."""
     with _storage_plugin_cache_lock:

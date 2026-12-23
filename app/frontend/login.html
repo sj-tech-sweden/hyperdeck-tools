@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HyperDeck Tools: log in</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #020617; color: #e2e8f0; font-family: system-ui, sans-serif; }
+        main { width: 100%; max-width: 22rem; margin: 1rem; padding: 1.75rem; background: #0f172a; border: 1px solid #1e293b; border-radius: 0.5rem; }
+        h1 { margin: 0 0 0.5rem; font-size: 1.35rem; color: #fff; }
+        p { margin: 0 0 1.25rem; font-size: 0.9rem; line-height: 1.45; color: #94a3b8; }
+        label { display: block; margin-bottom: 1rem; font-size: 0.85rem; }
+        input { box-sizing: border-box; width: 100%; margin-top: 0.35rem; padding: 0.6rem 0.7rem; font-size: 1rem; color: #fff; background: #020617; border: 1px solid #475569; border-radius: 0.375rem; }
+        input:focus-visible, button:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
+        button { width: 100%; padding: 0.65rem; font-size: 1rem; font-weight: 600; color: #fff; background: #4f46e5; border: 0; border-radius: 0.375rem; cursor: pointer; }
+        button:hover { background: #6366f1; }
+        button:disabled { opacity: 0.6; cursor: default; }
+        #error { margin: 1rem 0 0; color: #fca5a5; }
+        [hidden] { display: none; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1 id="title">HyperDeck Tools</h1>
+        <p id="intro">Enter the password for this installation.</p>
+        <form id="form">
+            <input type="text" name="username" value="hyperdeck-tools" autocomplete="username" hidden>
+            <label>Password
+                <input id="password" type="password" autocomplete="current-password" required autofocus>
+            </label>
+            <label id="repeat-row" hidden>Repeat the password
+                <input id="repeat" type="password" autocomplete="new-password">
+            </label>
+            <button id="submit" type="submit">Log in</button>
+        </form>
+        <p id="error" role="alert" hidden></p>
+    </main>
+    <script>
+        const byId = (id) => document.getElementById(id);
+        let isSetup = false;
+
+        function showError(message) {
+            byId('error').textContent = message;
+            byId('error').hidden = !message;
+        }
+
+        async function start() {
+            const status = await (await fetch('/api/auth/status')).json();
+            if (status.password_set) return;
+            isSetup = true;
+            byId('title').textContent = 'Choose a password';
+            byId('intro').textContent = 'Everyone who uses HyperDeck Tools on this network will log in with it. Use at least 8 characters.';
+            byId('repeat-row').hidden = false;
+            byId('repeat').required = true;
+            byId('password').autocomplete = 'new-password';
+            byId('submit').textContent = 'Save and continue';
+        }
+
+        byId('form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            showError('');
+            const password = byId('password').value;
+            if (isSetup && password !== byId('repeat').value) {
+                showError('The passwords are different.');
+                return;
+            }
+            byId('submit').disabled = true;
+            try {
+                const res = await fetch(isSetup ? '/api/auth/setup' : '/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password }),
+                });
+                if (res.ok) {
+                    window.location.replace('/');
+                    return;
+                }
+                const data = await res.json().catch(() => ({}));
+                showError(typeof data.detail === 'string' ? data.detail : 'Could not log in.');
+            } catch (_) {
+                showError('Could not reach HyperDeck Tools.');
+            }
+            byId('submit').disabled = false;
+        });
+
+        start().catch(() => showError('Could not reach HyperDeck Tools.'));
+    </script>
+</body>
+</html>

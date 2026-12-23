@@ -4,6 +4,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def logged_in(request, monkeypatch):
+    """Treat every request as logged in, except in tests marked ``real_login``."""
+    if not request.node.get_closest_marker("real_login"):
+        monkeypatch.setattr("app.backend.auth.is_authenticated", lambda _request: True)
+        monkeypatch.setattr("app.backend.auth.create_token", lambda *_args: "test")
+
+
 @pytest.fixture()
 def tmp_data_dir(tmp_path):
     """Provide a temp directory and patch module-level file paths."""
