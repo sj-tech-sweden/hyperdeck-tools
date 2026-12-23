@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 from typing import Any
 
+from app.backend.paths import data_path
+
 PLUGIN_LABEL = "CSV Schedule Upload"
 PLUGIN_DESCRIPTION = "Upload a .csv file and convert rows into schedule entries."
 PLUGIN_SUPPORTS_FILE_UPLOAD = True
@@ -26,7 +28,7 @@ def _build_start_time(row: dict[str, Any]) -> str:
     return ""
 
 
-def scrape(file_path: str = "app/backend/uploads/schedule.csv") -> list[dict[str, str]]:
+def scrape(file_path: str = data_path("uploads/schedule.csv")) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
 
     with open(file_path, "r", encoding="utf-8-sig") as f:

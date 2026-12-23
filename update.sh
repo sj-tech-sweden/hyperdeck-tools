@@ -254,16 +254,12 @@ elif [ -d "$REPO_DIR/venv" ]; then
   source "$REPO_DIR/venv/bin/activate"
 fi
 
-PIP=""
-if command -v pip3 >/dev/null 2>&1; then
-  PIP="pip3"
-elif command -v pip >/dev/null 2>&1; then
-  PIP="pip"
-fi
+# Install into the same Python that runs the app.
+PIP=(python3 -m pip)
 
 # --- Preflight ---
 command -v git >/dev/null 2>&1 || error "git is not installed."
-[ -n "$PIP" ] || error "pip is not installed."
+"${PIP[@]}" --version >/dev/null 2>&1 || error "pip is not installed for $(command -v python3 || echo python3)."
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || error "Not inside a git repository."
 
@@ -312,16 +308,12 @@ if ! git pull --ff-only origin "$CURRENT_BRANCH" 2>/dev/null; then
 fi
 
 # --- Update requirements ---
+# Always run pip: it is quick when nothing changed, and it also repairs installs
+# where an earlier update skipped new dependencies.
+DEPS_OK=1
 if [ -f requirements.txt ]; then
-  REQ_HASH_BEFORE=$(md5 -q requirements.txt 2>/dev/null || md5sum requirements.txt 2>/dev/null | cut -d' ' -f1)
-  # Re-check after pull
-  REQ_HASH_AFTER=$(md5 -q requirements.txt 2>/dev/null || md5sum requirements.txt 2>/dev/null | cut -d' ' -f1)
-  if [ "$REQ_HASH_BEFORE" != "$REQ_HASH_AFTER" ]; then
-    info "requirements.txt changed — installing updated dependencies..."
-    $PIP install -r requirements.txt --upgrade
-  else
-    info "requirements.txt unchanged — skipping pip install."
-  fi
+  info "Installing dependencies..."
+  "${PIP[@]}" install -r requirements.txt || DEPS_OK=0
 fi
 
 # --- Restore stashed changes ---
@@ -330,6 +322,16 @@ if [ "$STASHED" -eq 1 ]; then
   if ! git stash pop; then
     warn "Stash conflict. Your changes are saved — run 'git stash list' to view, 'git stash pop' to retry."
   fi
+fi
+
+if [ "$DEPS_OK" -eq 0 ]; then
+  warn "The code was updated, but its dependencies could not be installed."
+  warn "The service was not restarted, so the running version keeps working for now."
+  if [ -z "${VIRTUAL_ENV:-}" ]; then
+    warn "On Debian, Ubuntu and Raspberry Pi OS, use a virtual environment:"
+    warn "  sudo apt install python3-venv && python3 -m venv .venv"
+  fi
+  error "Fix the problem above, then run ./update.sh again."
 fi
 
 # --- Ensure the NFS mount helper is installed ---

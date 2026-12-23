@@ -12,11 +12,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
+from app.backend.paths import data_path
 
 logger = logging.getLogger(__name__)
 
-ACTIVE_EVENT_FILE = "app/backend/active_event.json"
-CONFIG_FILE = "app/backend/config.json"
+ACTIVE_EVENT_FILE = data_path("active_event.json")
+CONFIG_FILE = data_path("config.json")
 
 # Shared runtime cache for deck state snapshots exposed via /api/state.
 global_deck_state_cache: dict[str, dict[str, Any]] = {}

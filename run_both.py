@@ -16,9 +16,9 @@ Usage:
 Environment variables:
     HD_RELOAD=1   Enable HyperDeck hot reload
     WP_RELOAD=1   Enable Web Presenter hot reload
-    HD_HOST       HyperDeck bind address (default: 0.0.0.0)
+    HD_HOST       HyperDeck bind address (default: HYPERDECK_HOST or 0.0.0.0)
     WP_HOST       Web Presenter bind address (default: 0.0.0.0)
-    HD_PORT       HyperDeck port (default: 8008)
+    HD_PORT       HyperDeck port (default: HYPERDECK_PORT or 8008)
     WP_PORT       Web Presenter port (default: 8009)
     STAGEWIRE_INTEGRATION_TOKEN
                   Bearer token enabling /api/integration/stagewire/* on both
@@ -33,6 +33,11 @@ import sys
 import time
 
 RESTART_BACKOFF = 2.0  # seconds to wait before restarting a crashed child
+
+
+def _env(*names: str, default: str) -> str:
+    """Return the first of the environment variables that is set."""
+    return next((os.environ[name] for name in names if os.environ.get(name)), default)
 
 
 def _is_port_in_use(host: str, port: int) -> bool:
@@ -115,9 +120,9 @@ class _Child:
 def main():
     parser = argparse.ArgumentParser(description="Supervise HyperDeck and Web Presenter services")
     parser.add_argument("--reload", action="store_true", help="Enable hot reload for both services")
-    parser.add_argument("--hd-port", type=int, default=int(os.environ.get("HD_PORT", "8008")))
+    parser.add_argument("--hd-port", type=int, default=int(_env("HD_PORT", "HYPERDECK_PORT", default="8008")))
     parser.add_argument("--wp-port", type=int, default=int(os.environ.get("WP_PORT", "8009")))
-    parser.add_argument("--hd-host", default=os.environ.get("HD_HOST", "0.0.0.0"))
+    parser.add_argument("--hd-host", default=_env("HD_HOST", "HYPERDECK_HOST", default="0.0.0.0"))
     parser.add_argument("--wp-host", default=os.environ.get("WP_HOST", "0.0.0.0"))
     parser.add_argument("--kill-port", dest="kill_port", action="store_true", default=True,
                         help="Free a port held by a stale process on startup (default)")

@@ -7,10 +7,12 @@ Credentials can be configured via the web UI or environment variables.
 import json
 import os
 
+from app.backend.paths import data_path
+
 PLUGIN_LABEL = "YouTube Live"
 PLUGIN_DESCRIPTION = "Fetch stream keys from YouTube Live API"
 
-YOUTUBE_CONFIG_FILE = "app/backend/youtube_config.json"
+YOUTUBE_CONFIG_FILE = data_path("youtube_config.json")
 
 
 def _load_credentials() -> dict:

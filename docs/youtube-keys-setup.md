@@ -95,7 +95,7 @@ Pick **one** of the two methods below.
 ### Option A — config file (recommended)
 
 Create `app/backend/youtube_config.json` (relative to the repo root, i.e.
-`/app/app/backend/youtube_config.json` inside the container):
+`/data/youtube_config.json` in the Docker image):
 
 ```json
 {

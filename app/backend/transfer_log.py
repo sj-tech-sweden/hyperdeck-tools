@@ -5,11 +5,12 @@ import os
 import threading
 from typing import Any
 
+from app.backend.paths import data_path
 from app.backend.utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
 
-TRANSFERS_FILE = os.path.join(os.path.dirname(__file__), "transfers.json")
+TRANSFERS_FILE = data_path("transfers.json")
 
 _transfer_lock = threading.Lock()
 

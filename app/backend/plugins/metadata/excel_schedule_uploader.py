@@ -5,6 +5,8 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+from app.backend.paths import data_path
+
 PLUGIN_LABEL = "Excel Schedule Upload"
 PLUGIN_DESCRIPTION = "Upload an .xlsx file and convert rows into schedule entries."
 PLUGIN_SUPPORTS_FILE_UPLOAD = True
@@ -36,7 +38,7 @@ def _build_start_time(row: dict[str, Any]) -> str:
     return ""
 
 
-def scrape(file_path: str = "app/backend/uploads/schedule.xlsx") -> list[dict[str, str]]:
+def scrape(file_path: str = data_path("uploads/schedule.xlsx")) -> list[dict[str, str]]:
     workbook = load_workbook(file_path, data_only=True)
     sheet = workbook.active
 

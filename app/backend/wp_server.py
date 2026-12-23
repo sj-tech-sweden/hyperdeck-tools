@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
+from app.backend.paths import data_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write, setup_logging
 from app.backend.wp_audit import log_wp_apply
@@ -55,10 +56,10 @@ from app.backend.wp_daemon import (
 logger = logging.getLogger(__name__)
 setup_logging("webpresenter")
 
-ACTIVE_EVENT_FILE = "app/backend/active_event.json"
-SCHEDULE_FILE = "app/backend/schedule.json"
-CONFIG_FILE = "app/backend/config.json"
-ACTIVE_STREAM_FILE = "app/backend/active_stream.json"
+ACTIVE_EVENT_FILE = data_path("active_event.json")
+SCHEDULE_FILE = data_path("schedule.json")
+CONFIG_FILE = data_path("config.json")
+ACTIVE_STREAM_FILE = data_path("active_stream.json")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "webpresenters": {},
@@ -629,7 +630,7 @@ async def save_active_event(payload: dict[str, Any]):
 
 # --- Stream Profiles ---
 
-STREAM_PROFILES_FILE = "app/backend/stream_profiles.json"
+STREAM_PROFILES_FILE = data_path("stream_profiles.json")
 
 
 @app.get("/api/wp/profiles")
@@ -736,7 +737,7 @@ async def apply_event_profile_to_targets(event_id: str):
 
 # --- YouTube Plugin Configuration ---
 
-YOUTUBE_CONFIG_FILE = "app/backend/youtube_config.json"
+YOUTUBE_CONFIG_FILE = data_path("youtube_config.json")
 
 YOUTUBE_SCOPES = "offline_access https://www.googleapis.com/auth/youtube"
 
