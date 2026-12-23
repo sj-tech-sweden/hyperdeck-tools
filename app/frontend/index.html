@@ -1,69 +1,66 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full bg-slate-950">
+<html lang="en" class="h-full">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HyperDeck Automation Center</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/app.css">
-    <style>
-        .tab-btn { padding: 8px 16px; font-size: 14px; font-weight: 500; color: #94a3b8; border-bottom: 2px solid transparent; transition: all 0.15s; cursor: pointer; }
-        .tab-btn:hover { color: #e2e8f0; }
-        .tab-btn.active { color: #fff; border-bottom-color: #6366f1; }
-        .tab-panel { display: none; }
-        .tab-panel.active { display: block; }
-        .wp-cache-bar { height: 6px; border-radius: 3px; background: #1e293b; overflow: hidden; }
-        .wp-cache-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
-    </style>
 </head>
 <body class="h-full font-sans text-slate-100 antialiased">
-    <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        
-        <!-- Header -->
-        <header class="mb-8 border-b border-slate-800 pb-5">
-            <div class="flex items-center justify-between">
-                <div>
-                    <h1 id="app-title" class="text-3xl font-bold tracking-tight text-white">HyperDeck Automation Center</h1>
-                    <p id="app-subtitle" class="mt-2 text-sm text-slate-400">Automated multi-device media capture system.</p>
-                </div>
-                <div id="hd-header-controls" class="flex items-center gap-3">
-                    <button onclick="sendCommandToAll('record')" id="btn-record-all" class="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer">
-                        ⏺ Record All
-                    </button>
-                    <button onclick="sendCommandToAll('stop')" id="btn-stop-all" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
-                        ⏹ Stop All
-                    </button>
-                    <button onclick="openSettingsGroupsModal()" id="btn-settings-groups" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
-                        Settings Groups
-                    </button>
-                    <button onclick="triggerDiscovery()" id="btn-discover" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 transition cursor-pointer">
-                        Scan Network
-                    </button>
-                </div>
-                <div id="wp-header-controls" class="hidden items-center gap-3">
-                    <button onclick="wpStartAll()" class="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer">
-                        ▶ Start All Streams
-                    </button>
-                    <button onclick="wpStopAll()" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
-                        ■ Stop All Streams
-                    </button>
-                    <div id="wp-global-status" class="flex items-center gap-2 text-sm">
-                        <span class="flex h-2.5 w-2.5 rounded-full bg-slate-500"></span>
-                        <span class="text-slate-400">No devices</span>
-                    </div>
-                </div>
+    <!-- App bar: product name, tabs and account, as in Stockwire Rental and Stagewire -->
+    <header class="border-b border-slate-800 bg-slate-900 shadow-md">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 px-4 sm:px-6 lg:px-8">
+            <div class="flex h-14 items-center gap-2.5">
+                <img src="/favicon.svg" alt="" class="h-8 w-8">
+                <span class="font-heading text-lg font-semibold text-slate-100">HyperDeck Tools</span>
             </div>
-        </header>
+            <nav id="app-tabs" class="order-last flex w-full gap-1 sm:order-none sm:w-auto sm:self-stretch">
+                <button onclick="switchAppTab('hyperdeck')" id="tab-hyperdeck" class="tab-btn active">HyperDeck</button>
+                <button onclick="switchAppTab('webpresenter')" id="tab-webpresenter" class="tab-btn">Web Presenter</button>
+            </nav>
+            <div class="ml-auto flex items-center gap-1">
+                <button id="btn-change-password" onclick="openPasswordModal()" title="Change password" class="bar-btn"><span class="icon icon-key" aria-hidden="true"></span><span class="sr-only md:not-sr-only">Change password</span></button>
+                <button onclick="logOut()" title="Log out" class="bar-btn"><span class="icon icon-logout" aria-hidden="true"></span><span class="sr-only md:not-sr-only">Log out</span></button>
+            </div>
+        </div>
+    </header>
 
-        <!-- Tab Navigation -->
-        <nav id="app-tabs" class="flex gap-1 border-b border-slate-800 mb-6 -mx-4 px-4">
-            <button onclick="switchAppTab('hyperdeck')" id="tab-hyperdeck" class="tab-btn active">HyperDeck</button>
-            <button onclick="switchAppTab('webpresenter')" id="tab-webpresenter" class="tab-btn">Web Presenter</button>
-            <div class="ml-auto flex gap-1">
-                <button id="btn-change-password" onclick="openPasswordModal()" class="tab-btn">Change password</button>
-                <button onclick="logOut()" class="tab-btn">Log out</button>
+    <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+
+        <!-- Page title and actions -->
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h1 id="app-title" class="text-2xl font-semibold text-slate-100">HyperDeck Automation Center</h1>
+                <p id="app-subtitle" class="mt-1 text-sm text-slate-400">Automated multi-device media capture system.</p>
             </div>
-        </nav>
+            <div id="hd-header-controls" class="flex flex-wrap items-center gap-2">
+                <button onclick="sendCommandToAll('record')" id="btn-record-all" class="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer">
+                    <span class="icon icon-record" aria-hidden="true"></span> Record All
+                </button>
+                <button onclick="sendCommandToAll('stop')" id="btn-stop-all" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
+                    <span class="icon icon-stop" aria-hidden="true"></span> Stop All
+                </button>
+                <button onclick="openSettingsGroupsModal()" id="btn-settings-groups" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
+                    Settings Groups
+                </button>
+                <button onclick="triggerDiscovery()" id="btn-discover" class="rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-500 transition cursor-pointer">
+                    Scan Network
+                </button>
+            </div>
+            <div id="wp-header-controls" class="hidden flex-wrap items-center gap-2">
+                <button onclick="wpStartAll()" class="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer">
+                    <span class="icon icon-play" aria-hidden="true"></span> Start All Streams
+                </button>
+                <button onclick="wpStopAll()" class="rounded-md bg-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-600 transition cursor-pointer">
+                    <span class="icon icon-stop" aria-hidden="true"></span> Stop All Streams
+                </button>
+                <div id="wp-global-status" class="flex items-center gap-2 text-sm">
+                    <span class="flex h-2.5 w-2.5 rounded-full bg-slate-500"></span>
+                    <span class="text-slate-400">No devices</span>
+                </div>
+            </div>
+        </div>
 
         <!-- HyperDeck Tab Panel -->
         <div id="panel-hyperdeck" class="tab-panel active">
@@ -71,14 +68,14 @@
             
             <!-- Real-Time Metrics Column -->
             <section class="lg:col-span-2 space-y-6">
-                <h2 class="text-xl font-semibold text-white flex items-center gap-2">
+                <h2 class="text-xl font-semibold text-slate-100 flex items-center gap-2">
                     <span class="flex h-3 w-3 rounded-full bg-emerald-500"></span> Active Equipment Targets
                 </h2>
                 <div id="decks-container" class="grid grid-cols-1 gap-4 sm:grid-cols-2"></div>
 
                 <!-- Network Discovery Scanner Viewport -->
                 <div id="discovery-panel" class="hidden rounded-lg border border-slate-800 bg-slate-900 p-6">
-                    <h3 class="text-lg font-medium text-white mb-2">Discovered Hardware Devices</h3>
+                    <h3 class="text-lg font-medium text-slate-100 mb-2">Discovered Hardware Devices</h3>
                     <p class="text-xs text-slate-400 mb-4" id="discovery-subnet"></p>
                     <ul id="discovery-list" class="divide-y divide-slate-800 max-h-48 overflow-y-auto pr-2"></ul>
                 </div>
@@ -88,7 +85,7 @@
                     <div class="sticky top-2 z-20 -mx-2 px-2 py-2 bg-slate-900/95 backdrop-blur border-b border-slate-800">
                         <div class="flex items-center justify-between">
                             <label class="block text-sm font-medium text-slate-300">Active Metadata Schedule</label>
-                            <select id="plugin-selector" aria-label="Schedule plugin" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="plugin-selector" aria-label="Schedule plugin" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">Manual Entry Only</option>
                             </select>
                         </div>
@@ -97,9 +94,9 @@
                     <p class="text-[10px] text-slate-500">Tip: Hover the small ? markers next to field labels for quick hints.</p>
                     <p class="text-[10px] text-amber-400/80">The event you stage here is shared with the Web Presenter tab — picking an event (or Manual Entry Only) here also updates it there, since both tabs drive the same show.</p>
 
-                    <div class="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-3 shadow-inner">
+                    <div class="rounded-lg border border-brand-500/30 bg-brand-950/20 p-3 shadow-inner">
                         <div class="flex items-center justify-between mb-1">
-                            <span class="text-[10px] font-bold tracking-wider text-indigo-400 uppercase block">Staged for Next Capture Target</span>
+                            <span class="text-[10px] font-bold tracking-wider text-brand-400 uppercase block">Staged for Next Capture Target</span>
                             <span id="hud-mode-badge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">AUTO</span>
                         </div>
                         <div class="flex items-center justify-between">
@@ -115,15 +112,15 @@
 
                     <div id="plugin-inputs" class="space-y-2"></div>
                     <div class="flex gap-2">
-                        <button id="btn-plugin-sync" onclick="triggerPluginSync()" class="w-full text-center text-xs bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 rounded py-1.5 font-medium hover:bg-indigo-600 hover:text-white transition cursor-pointer">
-                            🔄 Fetch & Sync Schedule
+                        <button id="btn-plugin-sync" onclick="triggerPluginSync()" class="w-full text-center text-xs bg-brand-600/20 text-brand-400 border border-brand-500/30 rounded py-1.5 font-medium hover:bg-brand-600 hover:text-white transition cursor-pointer">
+                            <span class="icon icon-refresh" aria-hidden="true"></span> Fetch & Sync Schedule
                         </button>
                     </div>
                     <div id="plugin-upload-panel" class="hidden rounded border border-slate-800 bg-slate-950 p-2 space-y-2">
                         <label class="text-[11px] text-slate-400 block">Upload Excel schedule (.xlsx)</label>
                         <div class="flex gap-2 items-center">
                             <input id="plugin-file-input" type="file" accept=".xlsx,.csv" aria-label="Upload schedule file" class="block w-full text-[11px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-800 file:px-2 file:py-1 file:text-slate-200">
-                            <button id="btn-plugin-upload" onclick="uploadScheduleFile()" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Upload</button>
+                            <button id="btn-plugin-upload" onclick="uploadScheduleFile()" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Upload</button>
                         </div>
                         <p id="plugin-upload-status" class="text-[11px] text-slate-500">No file uploaded yet.</p>
                     </div>
@@ -133,11 +130,11 @@
                         <div class="sticky top-0 z-10 bg-slate-950/95 backdrop-blur text-[11px] font-semibold text-slate-400 tracking-wide uppercase px-1 py-1 mb-1.5 flex justify-between border-b border-slate-800">
                             <span>Dynamic Event Index Mappings</span>
                             <div class="flex items-center gap-2">
-                                <select id="schedule-scope-filter" aria-label="Schedule scope filter" class="rounded bg-slate-900 border border-slate-800 text-[10px] px-1.5 py-0.5 text-slate-300 normal-case focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="schedule-scope-filter" aria-label="Schedule scope filter" class="rounded bg-slate-900 border border-slate-800 text-[10px] px-1.5 py-0.5 text-slate-300 normal-case focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="all">Show: All</option>
                                     <option value="in_scope">Show: In Scope</option>
                                 </select>
-                                <span id="sync-counter" class="text-indigo-400 normal-case">0 records</span>
+                                <span id="sync-counter" class="text-brand-400 normal-case">0 records</span>
                             </div>
                         </div>
                         <div id="schedule-matrix-container" class="space-y-1.5 max-h-[34rem] overflow-y-auto pr-1 text-xs font-mono">
@@ -153,7 +150,7 @@
 
             <!-- Configuration Management Operations Form -->
             <section class="rounded-lg border border-slate-800 bg-slate-900 p-6 h-fit space-y-6">
-                <h2 class="text-xl font-semibold text-white border-b border-slate-800 pb-3">Service Operations</h2>
+                <h2 class="text-xl font-semibold text-slate-100 border-b border-slate-800 pb-3">Service Operations</h2>
                 
                 <!-- Contextual Destinations Sub-Section -->
                 <div class="space-y-2">
@@ -161,7 +158,7 @@
                         <label class="block text-sm font-medium text-slate-300">File Ingest Destinations</label>
                     </div>
                     <div id="cfg-destinations-list" class="space-y-2 max-h-40 overflow-y-auto pr-1"></div>
-                    <button onclick="addDestinationRow()" class="w-full text-left text-xs text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">+ Add New Destination Target</button>
+                    <button onclick="addDestinationRow()" class="w-full text-left text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer">+ Add New Destination Target</button>
                     <p class="text-xs text-slate-500 pt-1">The top entry serves as your primary active production target.</p>
                 </div>
 
@@ -169,7 +166,7 @@
                 <div class="space-y-2 pt-2 border-t border-slate-800">
                     <div class="flex items-center justify-between mb-1">
                         <label class="block text-sm font-medium text-slate-300">Storage Plugin Destinations</label>
-                        <button onclick="openStorageDestModal()" class="text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1 hover:bg-indigo-600 hover:text-white transition cursor-pointer">+ Add</button>
+                        <button onclick="openStorageDestModal()" class="text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">+ Add</button>
                     </div>
                     <div id="cfg-storage-destinations-list" class="space-y-2 max-h-48 overflow-y-auto pr-1">
                         <div class="text-[11px] text-slate-500 px-2 py-2">No storage plugins configured.</div>
@@ -180,22 +177,22 @@
                 <!-- Naming Template Sub-Section -->
                 <div class="space-y-2 pt-2 border-t border-slate-800">
                     <label class="block text-sm font-medium text-slate-300">File Naming Template</label>
-                    <input id="cfg-template" type="text" aria-label="File naming template" class="block w-full rounded-md border-0 bg-slate-950 px-3 py-2 text-sm text-white ring-1 ring-inset ring-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none font-mono">
+                    <input id="cfg-template" type="text" aria-label="File naming template" class="block w-full rounded-md border-0 bg-slate-950 px-3 py-2 text-sm text-white ring-1 ring-inset ring-slate-800 focus:ring-2 focus:ring-brand-500 focus:outline-none font-mono">
                     
                     <!-- Token Helper List Component -->
                     <div class="rounded border border-slate-800 bg-slate-950 p-3 mt-2">
                         <span class="text-xs font-semibold text-slate-400 block mb-2 tracking-wide uppercase">Available Naming Tokens (Click to append):</span>
                         <div class="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
-                            <button onclick="insertToken('{deck_name}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{deck_name}</b> - Deck ID</button>
-                            <button onclick="insertToken('{stage}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{stage}</b> - Stage/Venue</button>
-                            <button onclick="insertToken('{slot_id}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{slot_id}</b> - Active Slot</button>
-                            <button onclick="insertToken('{planned_title}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{planned_title}</b> - Event Title</button>
-                            <button onclick="insertToken('{original_base}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{original_base}</b> - Old Filename</button>
-                            <button onclick="insertToken('{ext}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{ext}</b> - .mov/.mp4</button>
-                            <button onclick="insertToken('{year}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{year}</b> - YYYY</button>
-                            <button onclick="insertToken('{month}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{month}</b> - MM (01-12)</button>
-                            <button onclick="insertToken('{day}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{day}</b> - DD (01-31)</button>
-                            <button onclick="insertToken('{weekday_sv3}')" class="text-left text-indigo-400 hover:text-indigo-300 cursor-pointer truncate"><b class="text-slate-200">{weekday_sv3}</b> - Swedish weekday, filename-safe (man/tis/...)</button>
+                            <button onclick="insertToken('{deck_name}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{deck_name}</b> - Deck ID</button>
+                            <button onclick="insertToken('{stage}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{stage}</b> - Stage/Venue</button>
+                            <button onclick="insertToken('{slot_id}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{slot_id}</b> - Active Slot</button>
+                            <button onclick="insertToken('{planned_title}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{planned_title}</b> - Event Title</button>
+                            <button onclick="insertToken('{original_base}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{original_base}</b> - Old Filename</button>
+                            <button onclick="insertToken('{ext}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{ext}</b> - .mov/.mp4</button>
+                            <button onclick="insertToken('{year}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{year}</b> - YYYY</button>
+                            <button onclick="insertToken('{month}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{month}</b> - MM (01-12)</button>
+                            <button onclick="insertToken('{day}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{day}</b> - DD (01-31)</button>
+                            <button onclick="insertToken('{weekday_sv3}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{weekday_sv3}</b> - Swedish weekday, filename-safe (man/tis/...)</button>
                         </div>
                     </div>
                 </div>
@@ -206,7 +203,7 @@
                     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <label class="text-xs text-slate-400">
                             Assignment Mode
-                            <select id="cfg-stage-mode" class="mt-1 block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="cfg-stage-mode" class="mt-1 block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="global">One stage for all decks</option>
                                 <option value="per_deck">Stage per deck</option>
                             </select>
@@ -222,7 +219,7 @@
                     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-1">
                         <label class="text-xs text-slate-400">
                             Automatic Event Selection
-                            <select id="cfg-auto-mode" class="mt-1 block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="cfg-auto-mode" class="mt-1 block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="true">Enabled</option>
                                 <option value="false">Disabled (Manual Active)</option>
                             </select>
@@ -235,7 +232,7 @@
 
                     <h3 class="text-sm font-medium text-slate-300 mb-2">Device Target Map</h3>
                     <div id="cfg-decks-list" class="space-y-2 max-h-48 overflow-y-auto mb-4 text-slate-300"></div>
-                    <button onclick="addDeckToConfigRow()" class="w-full text-left text-xs text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">+ Add New Target Host</button>
+                    <button onclick="addDeckToConfigRow()" class="w-full text-left text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer">+ Add New Target Host</button>
                 </div>
 
                 <div class="pt-4 border-t border-slate-800 space-y-2">
@@ -263,11 +260,11 @@
                     <!-- WP Device Grid -->
                     <div>
                         <div class="flex items-center justify-between mb-3">
-                            <h2 class="text-xl font-semibold text-white flex items-center gap-2">
+                            <h2 class="text-xl font-semibold text-slate-100 flex items-center gap-2">
                                 <span class="flex h-3 w-3 rounded-full bg-emerald-500"></span> Web Presenters
                             </h2>
                             <div class="flex gap-2">
-                                <button onclick="openWpPresenterModal()" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">+ Add</button>
+                                <button onclick="openWpPresenterModal()" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">+ Add</button>
                                 <button onclick="wpDiscover()" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 hover:text-white transition cursor-pointer">Scan</button>
                             </div>
                         </div>
@@ -281,7 +278,7 @@
                         <div class="sticky top-2 z-20 -mx-2 px-2 py-2 bg-slate-900/95 backdrop-blur border-b border-slate-800">
                             <div class="flex items-center justify-between">
                                 <label class="block text-sm font-medium text-slate-300">Active Metadata Schedule</label>
-                                <select id="wp-plugin-selector" aria-label="Schedule plugin" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="wp-plugin-selector" aria-label="Schedule plugin" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">Manual Entry Only</option>
                                 </select>
                             </div>
@@ -290,9 +287,9 @@
                         <p class="text-[10px] text-slate-500">Tip: Hover the small ? markers next to field labels for quick hints.</p>
                         <p class="text-[10px] text-amber-400/80">The event you stage here is shared with the HyperDeck tab — picking an event (or Manual Entry Only) here also updates it there, since both tabs drive the same show.</p>
 
-                        <div class="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-3 shadow-inner">
+                        <div class="rounded-lg border border-brand-500/30 bg-brand-950/20 p-3 shadow-inner">
                             <div class="flex items-center justify-between mb-1">
-                                <span class="text-[10px] font-bold tracking-wider text-indigo-400 uppercase block">Staged for Next Capture Target</span>
+                                <span class="text-[10px] font-bold tracking-wider text-brand-400 uppercase block">Staged for Next Capture Target</span>
                                 <span id="wp-hud-mode-badge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">AUTO</span>
                             </div>
                             <div class="flex items-center justify-between">
@@ -308,7 +305,7 @@
 
                     <div id="wp-plugin-inputs" class="space-y-2"></div>
                     <div class="flex gap-2">
-                        <button id="wp-btn-plugin-sync" onclick="wpTriggerPluginSync()" class="w-full text-center text-xs bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 rounded py-1.5 font-medium hover:bg-indigo-600 hover:text-white transition cursor-pointer">
+                        <button id="wp-btn-plugin-sync" onclick="wpTriggerPluginSync()" class="w-full text-center text-xs bg-brand-600/20 text-brand-400 border border-brand-500/30 rounded py-1.5 font-medium hover:bg-brand-600 hover:text-white transition cursor-pointer">
                             Fetch & Sync Schedule
                         </button>
                     </div>
@@ -316,7 +313,7 @@
                             <label class="text-[11px] text-slate-400 block">Upload schedule file (.xlsx/.csv)</label>
                             <div class="flex gap-2 items-center">
                                 <input id="wp-plugin-file-input" type="file" accept=".xlsx,.csv" class="block w-full text-[11px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-800 file:px-2 file:py-1 file:text-slate-200">
-                                <button id="wp-btn-plugin-upload" onclick="wpUploadScheduleFile()" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Upload</button>
+                                <button id="wp-btn-plugin-upload" onclick="wpUploadScheduleFile()" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Upload</button>
                             </div>
                             <p id="wp-plugin-upload-status" class="text-[11px] text-slate-500">No file uploaded yet.</p>
                         </div>
@@ -326,11 +323,11 @@
                             <div class="sticky top-0 z-10 bg-slate-950/95 backdrop-blur text-[11px] font-semibold text-slate-400 tracking-wide uppercase px-1 py-1 mb-1.5 flex justify-between border-b border-slate-800">
                                 <span>Dynamic Event Index Mappings</span>
                                 <div class="flex items-center gap-2">
-                                    <select id="wp-schedule-filter" onchange="wpFilterSchedule()" class="rounded bg-slate-900 border border-slate-800 text-[10px] px-1.5 py-0.5 text-slate-300 normal-case focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                    <select id="wp-schedule-filter" onchange="wpFilterSchedule()" class="rounded bg-slate-900 border border-slate-800 text-[10px] px-1.5 py-0.5 text-slate-300 normal-case focus:outline-none focus:ring-1 focus:ring-brand-500">
                                         <option value="all">Show: All</option>
                                         <option value="in_scope">Show: In Scope</option>
                                     </select>
-                                    <span id="wp-schedule-counter" class="text-indigo-400 normal-case">0 records</span>
+                                    <span id="wp-schedule-counter" class="text-brand-400 normal-case">0 records</span>
                                 </div>
                             </div>
                             <div id="wp-schedule-matrix" class="space-y-1.5 max-h-[34rem] overflow-y-auto pr-1 text-xs font-mono">
@@ -466,7 +463,7 @@
                     <div class="rounded-lg border border-slate-800 bg-slate-900 p-5">
                         <h3 class="text-sm font-semibold text-slate-300 mb-3">Apply to Schedule Events</h3>
                         <div class="space-y-2 text-xs">
-                            <button onclick="wpApplyConfigToAllEvents()" class="w-full text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Apply Current Config to All Events</button>
+                            <button onclick="wpApplyConfigToAllEvents()" class="w-full text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply Current Config to All Events</button>
                             <div class="flex gap-2">
                                 <select id="wp-apply-profile-select" class="flex-1 rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none">
                                     <option value="">Select a profile...</option>
@@ -516,7 +513,7 @@
                                 <select id="wp-push-devices" multiple size="4" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">
                                 </select>
                             </div>
-                            <button onclick="wpPushToTarget()" class="w-full text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Apply to Target</button>
+                            <button onclick="wpPushToTarget()" class="w-full text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply to Target</button>
                             <label class="flex items-center gap-2 text-[10px] text-slate-400 mt-1 cursor-pointer">
                                 <input id="wp-auto-apply-event" type="checkbox" class="rounded border-slate-700 bg-slate-950" onchange="wpSaveAutoApplyEvent(this.checked)">
                                 Auto-apply active event to its stage
@@ -529,7 +526,7 @@
                     <div class="rounded-lg border border-slate-800 bg-slate-900 p-5">
                         <div class="flex items-center justify-between mb-3">
                             <h3 class="text-sm font-semibold text-slate-300">Stream Profiles</h3>
-                            <button onclick="wpSaveAsProfile()" class="text-[10px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Current</button>
+                            <button onclick="wpSaveAsProfile()" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Current</button>
                         </div>
                         <div id="wp-profiles-container" class="space-y-1 text-xs max-h-40 overflow-y-auto">
                             <div class="text-slate-500">No profiles saved.</div>
@@ -541,7 +538,7 @@
                         <div class="w-[320px] rounded-lg border border-slate-700 bg-slate-900 p-5 shadow-xl">
                             <div class="flex items-center justify-between mb-3">
                                 <h3 class="text-sm font-semibold text-slate-200">Apply profile</h3>
-                                <button onclick="wpCloseApModal()" class="text-slate-400 hover:text-white text-sm leading-none px-1 cursor-pointer">✕</button>
+                                <button onclick="wpCloseApModal()" aria-label="Close" class="text-slate-400 hover:text-white text-sm leading-none px-1 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
                             </div>
                             <p class="text-[11px] text-slate-400 mb-3">Profile: <span id="wp-ap-profile-name" class="text-white font-medium"></span></p>
                             <div class="space-y-2 text-xs">
@@ -573,7 +570,7 @@
                                     <label class="text-slate-500 block mb-1">Devices (Ctrl/Cmd-click multiple)</label>
                                     <select id="wp-ap-devices" multiple size="4" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></select>
                                 </div>
-                                <button onclick="wpApplyProfileWithTarget()" class="w-full text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Apply to Target</button>
+                                <button onclick="wpApplyProfileWithTarget()" class="w-full text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply to Target</button>
                                 <p id="wp-ap-result" class="text-[10px] text-slate-400 mt-1 whitespace-pre-wrap"></p>
                             </div>
                         </div>
@@ -583,10 +580,10 @@
                     <div class="rounded-lg border border-slate-800 bg-slate-900 p-5">
                         <h3 class="text-sm font-semibold text-slate-300 mb-3">Stream Key Plugins</h3>
                         <div class="flex items-center gap-2 mb-3">
-                            <select id="wp-key-plugin-select" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="wp-key-plugin-select" class="rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">Select a key provider...</option>
                             </select>
-                            <button onclick="wpFetchKeys()" id="btn-wp-fetch-keys" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Fetch</button>
+                            <button onclick="wpFetchKeys()" id="btn-wp-fetch-keys" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Fetch</button>
                         </div>
                         <p id="wp-key-plugin-status" class="text-[11px] text-slate-500 mb-3"></p>
 
@@ -597,7 +594,7 @@
                             <input id="yt-client-id" type="text" placeholder="Client ID" class="w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
                             <input id="yt-client-secret" type="password" placeholder="Client Secret" class="w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
                             <div class="flex gap-2">
-                                <button onclick="saveYoutubeConfig()" class="text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Credentials</button>
+                                <button onclick="saveYoutubeConfig()" class="text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Credentials</button>
                                 <button onclick="youtubeSignIn()" id="btn-yt-signin" class="text-[11px] bg-white text-slate-900 font-semibold rounded px-2.5 py-1.5 hover:bg-slate-200 transition cursor-pointer flex items-center gap-1.5">
                                     <svg viewBox="0 0 24 24" width="14" height="14"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
                                     Sign in with Google
@@ -628,10 +625,10 @@
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-lg w-full p-6 flex flex-col max-h-[90vh] overflow-hidden shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
                 <div>
-                    <h3 class="text-lg font-semibold text-white">Deck Settings</h3>
+                    <h3 class="text-lg font-semibold text-slate-100">Deck Settings</h3>
                     <p id="deck-settings-host" class="text-xs text-slate-400 font-mono mt-0.5"></p>
                 </div>
-                <button type="button" onclick="closeDeckSettings()" aria-label="Close deck settings" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <button type="button" onclick="closeDeckSettings()" aria-label="Close deck settings" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
 
             <div class="flex-1 overflow-y-auto min-h-0 pr-1">
@@ -641,7 +638,7 @@
                     <div class="grid grid-cols-2 gap-3">
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">File Format</span>
-                            <select id="ds-file-format" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-file-format" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="QuickTimeProRes">QuickTime ProRes</option>
                                 <option value="QuickTimeProResHQ">QuickTime ProRes HQ</option>
@@ -653,7 +650,7 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Video Input</span>
-                            <select id="ds-video-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-video-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="HDMI">HDMI</option>
                                 <option value="SDI">SDI</option>
@@ -662,7 +659,7 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Audio Input</span>
-                            <select id="ds-audio-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-audio-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="Embedded">Embedded</option>
                                 <option value="XLR">XLR</option>
@@ -671,7 +668,7 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Audio Codec</span>
-                            <select id="ds-audio-codec" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-audio-codec" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="PCM">PCM</option>
                                 <option value="AAC">AAC</option>
@@ -679,13 +676,13 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Default Standard</span>
-                            <select id="ds-default-standard" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-default-standard" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                             </select>
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Audio Input Channels</span>
-                            <select id="ds-audio-input-channels" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-audio-input-channels" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="2">2</option>
                                 <option value="4">4</option>
@@ -695,7 +692,7 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Timecode Input</span>
-                            <select id="ds-timecode-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-timecode-input" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="embedded">embedded</option>
                                 <option value="external">external</option>
@@ -704,7 +701,7 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Timecode Output</span>
-                            <select id="ds-timecode-output" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-timecode-output" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="none">none</option>
                                 <option value="embedded">embedded</option>
@@ -712,11 +709,11 @@
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Timecode Preset</span>
-                            <input id="ds-timecode-preset" type="text" placeholder="00:00:00:00" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <input id="ds-timecode-preset" type="text" placeholder="00:00:00:00" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                         </label>
                         <label class="text-xs text-slate-400 space-y-1">
                             <span class="block">Audio Meters</span>
-                            <select id="ds-audio-meters" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            <select id="ds-audio-meters" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                 <option value="">— unchanged —</option>
                                 <option value="VU (-18dBFS)">VU (-18dBFS)</option>
                                 <option value="VU (-20dBFS)">VU (-20dBFS)</option>
@@ -729,20 +726,20 @@
                     <div class="rounded border border-slate-800 bg-slate-950 p-3 space-y-3">
                         <div class="flex items-center justify-between">
                             <span class="block font-semibold text-slate-500 tracking-wide uppercase text-[10px]">Slate Clip Metadata</span>
-                            <button type="button" id="btn-ds-toggle-clip-slate" onclick="toggleDeckSlateSection('clip')" class="text-[10px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">Show all fields</button>
+                            <button type="button" id="btn-ds-toggle-clip-slate" onclick="toggleDeckSlateSection('clip')" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Show all fields</button>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">Reel</span>
-                                <input id="ds-slate-reel" type="number" min="1" max="999" placeholder="1-999" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-slate-reel" type="number" min="1" max="999" placeholder="1-999" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">Scene ID</span>
-                                <input id="ds-scene-id" type="text" placeholder="e.g. 12A" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-scene-id" type="text" placeholder="e.g. 12A" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">Shot Type</span>
-                                <select id="ds-shot-type" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-shot-type" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="WS">WS</option>
                                     <option value="MS">MS</option>
@@ -755,11 +752,11 @@
                             </label>
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">Take</span>
-                                <input id="ds-take" type="number" min="1" max="99" placeholder="1-99" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-take" type="number" min="1" max="99" placeholder="1-99" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="ds-slate-clip-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Take Scenario</span>
-                                <select id="ds-take-scenario" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-take-scenario" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="PU">PU</option>
                                     <option value="VFX">VFX</option>
@@ -769,7 +766,7 @@
                             </label>
                             <label class="ds-slate-clip-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Take Auto Increment</span>
-                                <select id="ds-take-auto-inc" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-take-auto-inc" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="true">true</option>
                                     <option value="false">false</option>
@@ -777,7 +774,7 @@
                             </label>
                             <label class="ds-slate-clip-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Good Take</span>
-                                <select id="ds-good-take" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-good-take" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="true">true</option>
                                     <option value="false">false</option>
@@ -785,7 +782,7 @@
                             </label>
                             <label class="ds-slate-clip-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Environment</span>
-                                <select id="ds-environment" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-environment" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="interior">interior</option>
                                     <option value="exterior">exterior</option>
@@ -793,7 +790,7 @@
                             </label>
                             <label class="ds-slate-clip-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Day/Night</span>
-                                <select id="ds-day-night" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <select id="ds-day-night" class="block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                                     <option value="">— unchanged —</option>
                                     <option value="day">day</option>
                                     <option value="night">night</option>
@@ -805,24 +802,24 @@
                     <div class="rounded border border-slate-800 bg-slate-950 p-3 space-y-3">
                         <div class="flex items-center justify-between">
                             <span class="block font-semibold text-slate-500 tracking-wide uppercase text-[10px]">Slate Project Metadata</span>
-                            <button type="button" id="btn-ds-toggle-project-slate" onclick="toggleDeckSlateSection('project')" class="text-[10px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">Show all fields</button>
+                            <button type="button" id="btn-ds-toggle-project-slate" onclick="toggleDeckSlateSection('project')" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Show all fields</button>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
                             <label class="text-xs text-slate-400 space-y-1 col-span-2">
                                 <span class="block">Project Name</span>
-                                <input id="ds-project-name" type="text" placeholder="Project name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-project-name" type="text" placeholder="Project name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">Camera</span>
-                                <input id="ds-camera" type="text" placeholder="A" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-camera" type="text" placeholder="A" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="ds-slate-project-extra hidden text-xs text-slate-400 space-y-1">
                                 <span class="block">Director</span>
-                                <input id="ds-director" type="text" placeholder="Director name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-director" type="text" placeholder="Director name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                             <label class="ds-slate-project-extra hidden text-xs text-slate-400 space-y-1 col-span-2">
                                 <span class="block">Camera Operator</span>
-                                <input id="ds-camera-operator" type="text" placeholder="Camera operator name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <input id="ds-camera-operator" type="text" placeholder="Camera operator name" class="block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             </label>
                         </div>
                     </div>
@@ -876,7 +873,7 @@
 
             <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
                 <button onclick="closeDeckSettings()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
-                <button onclick="saveDeckSettings()" id="btn-save-deck-settings" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded shadow cursor-pointer hidden">Apply Settings</button>
+                <button onclick="saveDeckSettings()" id="btn-save-deck-settings" class="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded shadow cursor-pointer hidden">Apply Settings</button>
             </div>
         </div>
     </div>
@@ -886,10 +883,10 @@
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-3xl w-full p-6 flex flex-col max-h-[90vh] overflow-hidden shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
                 <div>
-                    <h3 class="text-lg font-semibold text-white">Settings Groups</h3>
+                    <h3 class="text-lg font-semibold text-slate-100">Settings Groups</h3>
                     <p class="text-xs text-slate-400 mt-0.5">Create shared settings profiles and apply them to selected HyperDecks.</p>
                 </div>
-                <button type="button" onclick="closeSettingsGroupsModal()" aria-label="Close settings groups" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <button type="button" onclick="closeSettingsGroupsModal()" aria-label="Close settings groups" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
 
             <div class="flex-1 overflow-y-auto min-h-0 pr-1 space-y-3">
@@ -910,7 +907,7 @@
                     <div class="flex items-center justify-between">
                         <span class="text-[10px] uppercase tracking-wide text-slate-400">Target Decks</span>
                         <div class="flex gap-1.5">
-                            <button type="button" onclick="setSettingsGroupsTargetsAll(true)" class="text-[10px] text-indigo-300 border border-indigo-500/30 rounded px-1.5 py-0.5 hover:bg-indigo-600/20 cursor-pointer">All</button>
+                            <button type="button" onclick="setSettingsGroupsTargetsAll(true)" class="text-[10px] text-brand-300 border border-brand-500/30 rounded px-1.5 py-0.5 hover:bg-brand-600/20 cursor-pointer">All</button>
                             <button type="button" onclick="setSettingsGroupsTargetsAll(false)" class="text-[10px] text-slate-300 border border-slate-700 rounded px-1.5 py-0.5 hover:bg-slate-700/40 cursor-pointer">None</button>
                         </div>
                     </div>
@@ -921,7 +918,7 @@
                     <div class="flex items-center justify-between">
                         <span class="text-[10px] uppercase tracking-wide text-slate-400">Field Scope</span>
                         <div class="flex gap-1.5">
-                            <button type="button" onclick="setSettingsGroupsScopeAll(true)" class="text-[10px] text-indigo-300 border border-indigo-500/30 rounded px-1.5 py-0.5 hover:bg-indigo-600/20 cursor-pointer">All</button>
+                            <button type="button" onclick="setSettingsGroupsScopeAll(true)" class="text-[10px] text-brand-300 border border-brand-500/30 rounded px-1.5 py-0.5 hover:bg-brand-600/20 cursor-pointer">All</button>
                             <button type="button" onclick="setSettingsGroupsScopeAll(false)" class="text-[10px] text-slate-300 border border-slate-700 rounded px-1.5 py-0.5 hover:bg-slate-700/40 cursor-pointer">None</button>
                         </div>
                     </div>
@@ -945,7 +942,7 @@
             <div class="flex justify-end gap-2 border-t border-slate-800 pt-4 mt-4">
                 <button type="button" onclick="closeSettingsGroupsModal()" class="px-3 py-1.5 text-xs text-slate-400 hover:text-white rounded border border-slate-700 cursor-pointer">Close</button>
                 <button type="button" onclick="applySettingsGroupsDraftToSelected()" class="px-3 py-1.5 text-xs bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded hover:bg-emerald-600 hover:text-white transition cursor-pointer">Apply Draft</button>
-                <button type="button" onclick="saveSettingsGroupsGroup()" class="px-3 py-1.5 text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Group</button>
+                <button type="button" onclick="saveSettingsGroupsGroup()" class="px-3 py-1.5 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Group</button>
                 <button type="button" onclick="applySettingsGroupsGroup()" class="px-3 py-1.5 text-xs bg-slate-700 text-slate-200 border border-slate-600 rounded hover:bg-slate-600 transition cursor-pointer">Apply Group</button>
                 <button type="button" onclick="deleteSettingsGroupsGroup()" class="px-3 py-1.5 text-xs text-rose-300 border border-rose-500/30 rounded hover:bg-rose-600/20 transition cursor-pointer">Delete Group</button>
             </div>
@@ -976,17 +973,17 @@
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-3xl w-full p-6 flex flex-col max-h-[90vh] overflow-hidden shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
                 <div>
-                    <h3 class="text-lg font-semibold text-white">Recordings On Deck</h3>
+                    <h3 class="text-lg font-semibold text-slate-100">Recordings On Deck</h3>
                     <p id="deck-recordings-host" class="text-xs text-slate-400 font-mono mt-0.5"></p>
                 </div>
-                <button type="button" onclick="closeDeckRecordings()" aria-label="Close deck recordings" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <button type="button" onclick="closeDeckRecordings()" aria-label="Close deck recordings" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
 
             <div class="flex-1 overflow-y-auto min-h-0 pr-1 space-y-3">
                 <div class="flex items-center justify-between rounded border border-slate-800 bg-slate-950 p-2">
                     <div class="flex items-center gap-2">
                         <label class="text-xs text-slate-400">Slot</label>
-                        <select id="drm-slot" onchange="loadDeckRecordingsList()" aria-label="Recording slot" class="rounded bg-slate-900 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"></select>
+                        <select id="drm-slot" onchange="loadDeckRecordingsList()" aria-label="Recording slot" class="rounded bg-slate-900 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500"></select>
                     </div>
                     <button type="button" onclick="loadDeckRecordingsList()" id="btn-drm-refresh" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded cursor-pointer">Refresh</button>
                 </div>
@@ -994,7 +991,7 @@
                 <div class="rounded border border-slate-800 bg-slate-950 p-2.5 space-y-2">
                     <div class="flex items-center justify-between">
                         <span class="text-[11px] font-semibold text-slate-300">Upload Playback File</span>
-                        <button type="button" onclick="uploadDeckPlaybackFile()" id="btn-drm-upload" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2.5 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Upload</button>
+                        <button type="button" onclick="uploadDeckPlaybackFile()" id="btn-drm-upload" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Upload</button>
                     </div>
                     <input id="drm-upload-file" type="file" accept=".mp4,.mov,.mxf" aria-label="Upload playback file" class="block w-full text-[11px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-800 file:px-2 file:py-1 file:text-slate-200">
                     <div id="drm-upload-progress-wrap" class="hidden">
@@ -1003,7 +1000,7 @@
                             <span id="drm-upload-progress-text">0%</span>
                         </div>
                         <div class="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden border border-slate-800">
-                            <div id="drm-upload-progress-bar" class="bg-indigo-500 h-1.5 rounded-full transition-all duration-200" style="width: 0%"></div>
+                            <div id="drm-upload-progress-bar" class="bg-brand-500 h-1.5 rounded-full transition-all duration-200" style="width: 0%"></div>
                         </div>
                     </div>
                     <p id="drm-upload-status" class="text-[11px] text-slate-500 min-h-[1.25rem]"></p>
@@ -1013,10 +1010,10 @@
                     <span class="text-[11px] font-semibold text-slate-300">Playback Cue & Schedule</span>
                     <div class="flex items-center gap-2">
                         <label class="text-[10px] text-slate-400">Clip</label>
-                        <select id="drm-clip-select" onchange="onDeckClipSelectionChanged()" aria-label="Select clip" class="flex-1 rounded bg-slate-900 border border-slate-800 text-[11px] px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                        <select id="drm-clip-select" onchange="onDeckClipSelectionChanged()" aria-label="Select clip" class="flex-1 rounded bg-slate-900 border border-slate-800 text-[11px] px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                             <option value="">Select a clip from list...</option>
                         </select>
-                        <button type="button" onclick="loadDeckClipOptions()" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1.5 rounded cursor-pointer">↻</button>
+                        <button type="button" onclick="loadDeckClipOptions()" title="Refresh clips" aria-label="Refresh clips" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1.5 rounded cursor-pointer"><span class="icon icon-refresh" aria-hidden="true"></span></button>
                     </div>
                     <div class="grid grid-cols-12 gap-2 items-end">
                         <label class="col-span-3 text-[10px] text-slate-400 space-y-1">
@@ -1030,7 +1027,7 @@
                         <div class="col-span-4 flex gap-1.5 justify-end">
                             <button type="button" onclick="cueDeckPlayback()" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1.5 rounded cursor-pointer">Cue</button>
                             <button type="button" onclick="playDeckNow()" class="text-[10px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 px-2 py-1.5 rounded hover:bg-emerald-600 hover:text-white transition cursor-pointer">Play</button>
-                            <button type="button" onclick="scheduleDeckPlayback()" class="text-[10px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2 py-1.5 rounded hover:bg-indigo-600 hover:text-white transition cursor-pointer">Schedule</button>
+                            <button type="button" onclick="scheduleDeckPlayback()" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 px-2 py-1.5 rounded hover:bg-brand-600 hover:text-white transition cursor-pointer">Schedule</button>
                         </div>
                     </div>
                     <div class="flex items-center justify-between">
@@ -1057,16 +1054,16 @@
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-lg w-full p-6 flex flex-col max-h-[80vh] shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
                 <div>
-                    <h3 class="text-lg font-semibold text-white">Storage Destination</h3>
+                    <h3 class="text-lg font-semibold text-slate-100">Storage Destination</h3>
                     <p id="storage-dest-modal-subtitle" class="text-xs text-slate-400 mt-0.5">Configure a storage plugin destination</p>
                 </div>
-                <button onclick="closeStorageDestModal()" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <button onclick="closeStorageDestModal()" aria-label="Close" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
             <div class="flex-1 overflow-y-auto min-h-0 space-y-4">
                 <input type="hidden" id="sd-edit-id" value="">
                 <div>
                     <label class="block text-xs text-slate-400 mb-1">Plugin Type</label>
-                    <select id="sd-plugin-type" onchange="onStoragePluginTypeChanged()" class="w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                    <select id="sd-plugin-type" onchange="onStoragePluginTypeChanged()" class="w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500">
                         <option value="">Select a storage plugin...</option>
                     </select>
                 </div>
@@ -1079,7 +1076,7 @@
                 </div>
                 <div class="flex items-center gap-4">
                     <label class="flex items-center gap-2 text-xs text-slate-400">
-                        <input type="checkbox" id="sd-enabled" checked class="rounded bg-slate-950 border-slate-700 text-indigo-500 focus:ring-indigo-500">
+                        <input type="checkbox" id="sd-enabled" checked class="rounded bg-slate-950 border-slate-700 text-brand-500 focus:ring-brand-500">
                         Enabled
                     </label>
                     <label class="flex items-center gap-2 text-xs text-slate-400">
@@ -1094,7 +1091,7 @@
             </div>
             <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
                 <button onclick="closeStorageDestModal()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
-                <button onclick="saveStorageDestination()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white rounded cursor-pointer">Save</button>
+                <button onclick="saveStorageDestination()" class="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-white rounded cursor-pointer">Save</button>
             </div>
         </div>
     </div>
@@ -1103,8 +1100,8 @@
     <div id="folder-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-3xl w-full p-6 flex flex-col max-h-[80vh] shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
-                <h3 class="text-lg font-semibold text-white">Select Destination Folder</h3>
-                <button onclick="closeFolderBrowser()" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <h3 class="text-lg font-semibold text-slate-100">Select Destination Folder</h3>
+                <button onclick="closeFolderBrowser()" aria-label="Close" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
             
             <div class="flex gap-4 flex-1 min-h-0">
@@ -1118,7 +1115,7 @@
                 <div class="flex-1 flex flex-col min-w-0">
                     <!-- Current Traversal Breadcrumb Header -->
                     <div class="flex gap-2 items-center mb-4">
-                        <button onclick="navigateFolder(document.getElementById('modal-parent-path').value)" id="btn-folder-up" class="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded font-bold cursor-pointer">⬆ Up</button>
+                        <button onclick="navigateFolder(document.getElementById('modal-parent-path').value)" id="btn-folder-up" class="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded font-bold cursor-pointer"><span class="icon icon-up" aria-hidden="true"></span> Up</button>
                         <input type="text" id="modal-current-path" readonly aria-label="Current folder path" class="block w-full rounded bg-slate-950 border border-slate-800 px-3 py-1 text-xs font-mono text-slate-300 focus:outline-none">
                         <input type="hidden" id="modal-parent-path">
                     </div>
@@ -1134,7 +1131,7 @@
 
             <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
                 <button onclick="closeFolderBrowser()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
-                <button onclick="selectCurrentFolder()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded shadow cursor-pointer">Choose This Folder</button>
+                <button onclick="selectCurrentFolder()" class="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded shadow cursor-pointer">Choose This Folder</button>
             </div>
         </div>
     </div>
@@ -1144,10 +1141,10 @@
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-lg w-full p-6 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
                 <div>
-                    <h3 class="text-lg font-semibold text-white">Web Presenter Settings</h3>
+                    <h3 class="text-lg font-semibold text-slate-100">Web Presenter Settings</h3>
                     <p id="wp-settings-host" class="text-xs text-slate-400 font-mono mt-0.5"></p>
                 </div>
-                <button onclick="closeWpSettings()" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <button onclick="closeWpSettings()" aria-label="Close" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
             <div id="wp-settings-content" class="space-y-3 text-xs max-h-96 overflow-y-auto">
                 <div class="text-slate-500">Loading settings...</div>
@@ -1162,8 +1159,8 @@
     <div id="wp-presenter-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-md w-full p-6 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
-                <h3 id="wp-presenter-modal-title" class="text-lg font-semibold text-white">Add Web Presenter</h3>
-                <button onclick="closeWpPresenterModal()" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <h3 id="wp-presenter-modal-title" class="text-lg font-semibold text-slate-100">Add Web Presenter</h3>
+                <button onclick="closeWpPresenterModal()" aria-label="Close" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
             <div class="space-y-4">
                 <input type="hidden" id="wp-presenter-edit-name" value="">
@@ -1197,7 +1194,7 @@
             </div>
             <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
                 <button onclick="closeWpPresenterModal()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
-                <button onclick="saveWpPresenter()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white rounded cursor-pointer">Save</button>
+                <button onclick="saveWpPresenter()" class="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-white rounded cursor-pointer">Save</button>
             </div>
         </div>
     </div>
@@ -1205,7 +1202,7 @@
     <!-- Change Password Modal -->
     <div id="password-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <form onsubmit="changePassword(event)" class="bg-slate-900 border border-slate-800 rounded-lg max-w-sm w-full p-6 shadow-2xl">
-            <h3 class="text-lg font-semibold text-white">Change password</h3>
+            <h3 class="text-lg font-semibold text-slate-100">Change password</h3>
             <p class="mt-1 mb-4 text-xs text-slate-400">Everyone else is logged out and needs the new password.</p>
             <input type="text" value="hyperdeck-tools" autocomplete="username" class="hidden">
             <label class="block text-xs text-slate-400 mb-3">Current password
@@ -1219,7 +1216,7 @@
             </label>
             <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
                 <button type="button" onclick="closePasswordModal()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
-                <button type="submit" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white rounded cursor-pointer">Change password</button>
+                <button type="submit" class="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-white rounded cursor-pointer">Change password</button>
             </div>
         </form>
     </div>
@@ -1228,8 +1225,8 @@
     <div id="guide-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4 shrink-0">
-                <h3 id="guide-modal-title" class="text-lg font-semibold text-white">Setup Guide</h3>
-                <button onclick="closeGuideModal()" class="text-slate-400 hover:text-white cursor-pointer text-xl">✕</button>
+                <h3 id="guide-modal-title" class="text-lg font-semibold text-slate-100">Setup Guide</h3>
+                <button onclick="closeGuideModal()" aria-label="Close" class="text-slate-400 hover:text-white cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
             </div>
             <div id="guide-modal-content" class="flex-1 overflow-y-auto px-6 py-4 text-sm text-slate-300 leading-relaxed">
             </div>
@@ -1240,18 +1237,6 @@
     </div>
 
     <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
-
-    <style>
-        .toast { pointer-events: auto; max-width: 380px; padding: 12px 16px; border-radius: 8px; font-size: 13px; line-height: 1.4; box-shadow: 0 4px 12px rgba(0,0,0,.4); opacity: 0; transform: translateX(100%); transition: all .25s ease; display: flex; align-items: start; gap: 8px; }
-        .toast.show { opacity: 1; transform: translateX(0); }
-        .toast.hide { opacity: 0; transform: translateX(100%); }
-        .toast-success { background: #065f46; color: #a7f3d0; border: 1px solid #059669; }
-        .toast-error { background: #7f1d1d; color: #fca5a5; border: 1px solid #dc2626; }
-        .toast-warning { background: #78350f; color: #fde68a; border: 1px solid #d97706; }
-        .toast-info { background: #1e3a5f; color: #93c5fd; border: 1px solid #3b82f6; }
-        .schedule-row-item.drag-over { border-color: #6366f1 !important; background: rgba(99, 102, 241, 0.1) !important; }
-        .grid-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }
-    </style>
 
     <script src="/app.js"></script>
 </body>

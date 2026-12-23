@@ -52,3 +52,7 @@ def test_page_loads_nothing_from_the_internet():
     for page in (ROOT / "app" / "frontend").glob("*.html"):
         html = page.read_text(encoding="utf-8")
         assert not re.findall(r"<(?:script|link|img)[^>]*(?:src|href)=[\"'](?:https?:)?//[^\"']*", html), page
+    css = (ROOT / "app" / "frontend" / "app.css").read_text(encoding="utf-8")
+    assert not re.findall(r"(?:url\(|@import\s*)[\"']?(?:https?:)?//[^\"')]*", css)
+    fonts = re.findall(r"url\([\"']?/(fonts/[^\"')]+)", css)
+    assert fonts and all((ROOT / "app" / "frontend" / font).is_file() for font in fonts)

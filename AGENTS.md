@@ -106,4 +106,7 @@ off the asset build.
   - `pytest -q`
   - After changing CSS classes in `app/frontend/`: `npm ci && npm run build:css`, and
     commit `app/frontend/app.css`. The page may not load anything from the internet.
+- The page looks like Stockwire Rental and Stagewire. Its colours, fonts and corners are set in
+  `styles/tailwind.css` and follow `design/tokens/tokens.css` in the stockwire-rental repository.
+  Use those classes (`brand-*` for main actions), not colour values, and `.icon` instead of emoji.
 - Don't commit unless asked.

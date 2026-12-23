@@ -2,3 +2,122 @@
    npm ci && npm run build:css */
 @import "tailwindcss" source(none);
 @source "../app/frontend/*.{html,js}";
+
+/* The colours, fonts and corners are those of Stockwire Rental and Stagewire. The values marked
+   with a token name come from design/tokens/tokens.css in the stockwire-rental repository; change
+   them there first. The steps in between are tints of the same colours. */
+@theme {
+  --font-sans: "Myriad Pro", "Myriad Roman", Arial, sans-serif; /* --ec-font-body */
+  --font-heading: "Raleway", Arial, sans-serif; /* --ec-font-heading */
+
+  --radius-md: 4px;
+  --radius-lg: 4px;
+
+  /* Surfaces, borders and text */
+  --color-slate-100: #e9f1ee; /* --ec-text-primary */
+  --color-slate-200: #d3dfda;
+  --color-slate-300: #b8ccc4; /* --ec-drawer-text */
+  --color-slate-400: #a8bab1; /* --ec-text-secondary */
+  --color-slate-500: #8a9d95;
+  --color-slate-600: #5f736b;
+  --color-slate-700: #31424b;
+  --color-slate-800: #243138; /* --ec-border-subtle */
+  --color-slate-900: #182228; /* --ec-surface-700 */
+  --color-slate-950: #0c1114; /* --ec-surface-900 */
+
+  /* Main actions and what is selected */
+  --color-brand-300: #7fcf95;
+  --color-brand-400: #35a853; /* --ec-accent */
+  --color-brand-500: #2d9148; /* --ec-primary-600 */
+  --color-brand-600: #3f873f; /* --ec-primary */
+  --color-brand-950: #12251a;
+
+  /* Working as it should */
+  --color-emerald-300: #7fcf95;
+  --color-emerald-400: #35a853;
+  --color-emerald-500: #35a853; /* --ec-accent */
+  --color-emerald-600: #3f873f; /* --ec-success */
+
+  --color-amber-300: #fbd38a;
+  --color-amber-400: #f7b84b; /* --ec-warning */
+  --color-amber-500: #f7b84b;
+  --color-amber-600: #c98a1d;
+
+  /* Recording, errors and deleting */
+  --color-red-300: #f5a3a3;
+  --color-red-500: #e65656; /* --ec-danger */
+  --color-red-600: #cc4242;
+  --color-red-900: #5a1f1f;
+  --color-rose-200: #fbd5d5;
+  --color-rose-300: #f5a3a3;
+  --color-rose-400: #ee7b7b;
+  --color-rose-500: #e65656; /* --ec-danger */
+  --color-rose-600: #cc4242;
+  --color-rose-950: #2b1214;
+
+  --color-sky-500: #4f80ff; /* --ec-profile-blue */
+}
+
+@font-face {
+  font-family: "Raleway";
+  src: url("/fonts/raleway-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-slate-950) radial-gradient(circle at top left, #14222a, var(--color-slate-950) 55rem) no-repeat;
+  }
+
+  /* Raleway's own digits are uneven in height, which is hard to read in names such as "Deck 10". */
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading);
+    font-variant-numeric: lining-nums;
+  }
+}
+
+@layer components {
+  .tab-btn { padding: 8px 16px; font-size: 14px; font-weight: 500; color: var(--color-slate-400); border-bottom: 2px solid transparent; transition: all 0.15s; cursor: pointer; }
+  .tab-btn:hover { color: var(--color-slate-100); }
+  .tab-btn.active { color: var(--color-slate-100); border-bottom-color: var(--color-brand-400); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .bar-btn { display: inline-flex; min-width: 40px; min-height: 40px; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 14px; color: var(--color-slate-300); transition: all 0.15s; cursor: pointer; }
+  .bar-btn:hover { color: var(--color-slate-100); background: var(--color-slate-800); }
+
+  .wp-cache-bar { height: 6px; border-radius: 3px; background: var(--color-slate-800); overflow: hidden; }
+  .wp-cache-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
+
+  .toast { pointer-events: auto; max-width: 380px; padding: 12px 16px; border: 1px solid; border-left-width: 4px; border-radius: 4px; font-size: 13px; line-height: 1.4; color: var(--color-slate-100); background: var(--color-slate-900); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); opacity: 0; transform: translateX(100%); transition: all 0.25s ease; display: flex; align-items: start; gap: 8px; }
+  .toast.show { opacity: 1; transform: translateX(0); }
+  .toast.hide { opacity: 0; transform: translateX(100%); }
+  .toast-success { border-color: var(--color-emerald-500); }
+  .toast-error { border-color: var(--color-red-500); }
+  .toast-warning { border-color: var(--color-amber-500); }
+  .toast-info { border-color: var(--color-sky-500); }
+
+  .schedule-row-item.drag-over { border-color: var(--color-brand-400) !important; background: --alpha(var(--color-brand-400) / 10%) !important; }
+  .grid-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }
+
+  /* Material icons (Apache License 2.0), as in the other two apps. They take the text's colour and size. */
+  .icon { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -0.28em; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+  .icon-record { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3C/svg%3E"); }
+  .icon-stop { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6h12v12H6z'/%3E%3C/svg%3E"); }
+  .icon-play { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E"); }
+  .icon-refresh { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'/%3E%3C/svg%3E"); }
+  .icon-close { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/%3E%3C/svg%3E"); }
+  .icon-up { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m4 12 1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z'/%3E%3C/svg%3E"); }
+  .icon-folder { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z'/%3E%3C/svg%3E"); }
+  .icon-recordings { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z'/%3E%3C/svg%3E"); }
+  .icon-settings { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z'/%3E%3C/svg%3E"); }
+  .icon-calendar { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-1V1h-2zm3 18H5V8h14v11z'/%3E%3C/svg%3E"); }
+  .icon-clock { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z'/%3E%3Cpath d='M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z'/%3E%3C/svg%3E"); }
+  .icon-key { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 10h-8.35A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H13l2 2 2-2 2 2 4-4.04L21 10zM7 15c-1.65 0-3-1.35-3-3s1.35-3 3-3 3 1.35 3 3-1.35 3-3 3z'/%3E%3C/svg%3E"); }
+  .icon-logout { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m17 7-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z'/%3E%3C/svg%3E"); }
+}
+
+/* Outside the layers, so that it also applies where a class removes the outline. */
+:is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--color-brand-400); outline-offset: 1px; }
