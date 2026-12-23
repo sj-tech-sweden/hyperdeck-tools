@@ -93,6 +93,24 @@ the step-by-step guide. To cut a release: just merge your Conventional-Commit PR
 to `main`; merging the release-please release PR publishes the release and kicks
 off the asset build.
 
+## Design system
+
+**Design lives in the shared repository [sj-tech-sweden/ui](https://github.com/sj-tech-sweden/ui)**, which
+Stockwire Rental, Stagewire and HyperDeck Tools all use as the npm package `@sj-tech-sweden/ui`.
+
+- **Change design there, not here.** Colours, fonts, spacing, corners, shadows, icons, logos and shared
+  component styles are updated in the `ui` repository. This app then takes the new version. Never
+  copy or override a shared value in this repository.
+- **Move as many design components as possible to `ui`.** Before you build or restyle a component, check
+  whether `ui` has it. If it could be useful in another app, add it to `ui` and use it from there. When
+  you work on a design component that still lives here, move it if you can.
+- **Keep here only what belongs to this app:** screens, business logic, API calls and translations.
+  A shared component gets its text and data from the app.
+- This page has no Vue, so it can't use the Vue components in `ui`. Share its design as CSS and icons
+  there, and follow the look of the shared components in its own markup.
+
+`styles/tailwind.css` loads the package.
+
 ## General
 
 - Match existing code style and frameworks; don't introduce new libraries
@@ -106,7 +124,6 @@ off the asset build.
   - `pytest -q`
   - After changing CSS classes in `app/frontend/`: `npm ci && npm run build:css`, and
     commit `app/frontend/app.css`. The page may not load anything from the internet.
-- The page looks like Stockwire Rental and Stagewire. Its colours, fonts and corners are set in
-  `styles/tailwind.css` and follow `design/tokens/tokens.css` in the stockwire-rental repository.
-  Use those classes (`brand-*` for main actions), not colour values, and `.icon` instead of emoji.
+- In the page, use the shared classes (`brand-*` for main actions), not colour values, and `.icon`
+  instead of emoji.
 - Don't commit unless asked.
