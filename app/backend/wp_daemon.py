@@ -12,7 +12,7 @@ import threading
 from typing import Any
 
 from app.backend.paths import data_path
-from app.backend.utils import atomic_json_write
+from app.backend.utils import atomic_json_write, describe_error
 from app.backend.wp_audit import log_wp_apply
 from app.backend.wp_control import (
     WP_PORT,
@@ -405,7 +405,7 @@ async def apply_settings_to_targets(
                 results.append({"host": host, "name": device["name"], "status": "rejected"})
         except Exception as e:  # noqa: BLE001
             log_wp_apply(host, "apply_targets", details=device_settings, status="error", error=str(e))
-            results.append({"host": host, "name": device["name"], "status": "error", "error": str(e)})
+            results.append({"host": host, "name": device["name"], "status": "error", "error": describe_error(e)})
     return {"targets": len(targets), "results": results}
 
 

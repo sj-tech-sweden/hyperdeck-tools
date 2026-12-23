@@ -86,11 +86,43 @@ function showToast(message, type = 'info', durationMs = 4000) {
     if (!container) return;
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    toast.innerHTML = `<span class="flex-1">${escHtml(message)}</span><button onclick="this.parentElement.remove()" class="text-current opacity-50 hover:opacity-100 cursor-pointer">&times;</button>`;
+    toast.innerHTML = `<span class="flex-1">${escHtml(message)}</span><button onclick="this.parentElement.remove()" aria-label="Close" class="text-current opacity-50 hover:opacity-100 cursor-pointer">&times;</button>`;
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('show'));
     if (durationMs > 0) setTimeout(() => { toast.classList.remove('show'); toast.classList.add('hide'); setTimeout(() => toast.remove(), 300); }, durationMs);
 }
+
+/**
+ * Ask a question in the app's own dialog. Returns true or false, or the text when `input` is given
+ * (empty when cancelled).
+ */
+function askUser(message, { confirmLabel = 'Continue', danger = false, input = null } = {}) {
+    const dialog = document.getElementById('ask-dialog');
+    const inputEl = document.getElementById('ask-input');
+    const confirmEl = document.getElementById('ask-confirm');
+    const asksForText = input !== null;
+    document.getElementById('ask-message').textContent = message;
+    confirmEl.textContent = confirmLabel;
+    ['bg-red-600', 'hover:bg-red-500'].forEach(name => confirmEl.classList.toggle(name, danger));
+    ['bg-brand-600', 'hover:bg-brand-500'].forEach(name => confirmEl.classList.toggle(name, !danger));
+    inputEl.classList.toggle('hidden', !asksForText);
+    inputEl.value = input || '';
+    document.getElementById('ask-cancel').onclick = () => dialog.close('');
+    dialog.onclick = event => { if (event.target === dialog) dialog.close(''); };
+
+    return new Promise(resolve => {
+        dialog.onclose = () => {
+            const confirmed = dialog.returnValue === 'yes';
+            resolve(asksForText ? (confirmed ? inputEl.value.trim() : '') : confirmed);
+        };
+        dialog.returnValue = '';
+        dialog.showModal();
+        if (asksForText) inputEl.focus();
+        else if (danger) document.getElementById('ask-cancel').focus();
+        else confirmEl.focus();
+    });
+}
+
 let scheduleTempRowCounter = 0;
 let deckSettingsLastFocusedElement = null;
 let settingsGroupsOptionSuggestionsCache = {};
@@ -98,17 +130,17 @@ let settingsGroupsOptionSuggestionsCache = {};
 const SLATE_FIELD_CONFIG = [
     { key: 'reel', label: 'Reel', type: 'number', min: '1', max: '999', placeholder: '1-999' },
     { key: 'scene id', label: 'Scene ID', type: 'text', placeholder: 'e.g. 12A' },
-    { key: 'shot type', label: 'Shot Type', type: 'select', options: ['', 'WS', 'MS', 'CU', 'BCU', 'MCU', 'ECU', 'none'] },
+    { key: 'shot type', label: 'Shot type', type: 'select', options: ['', 'WS', 'MS', 'CU', 'BCU', 'MCU', 'ECU', 'none'] },
     { key: 'take', label: 'Take', type: 'number', min: '1', max: '99', placeholder: '1-99' },
-    { key: 'take scenario', label: 'Take Scenario', type: 'select', options: ['', 'PU', 'VFX', 'SER', 'none'] },
-    { key: 'take auto inc', label: 'Take Auto Increment', type: 'select', options: ['', 'true', 'false'] },
-    { key: 'good take', label: 'Good Take', type: 'select', options: ['', 'true', 'false'] },
+    { key: 'take scenario', label: 'Take scenario', type: 'select', options: ['', 'PU', 'VFX', 'SER', 'none'] },
+    { key: 'take auto inc', label: 'Take auto increment', type: 'select', options: ['', 'true', 'false'] },
+    { key: 'good take', label: 'Good take', type: 'select', options: ['', 'true', 'false'] },
     { key: 'environment', label: 'Environment', type: 'select', options: ['', 'interior', 'exterior'] },
     { key: 'day night', label: 'Day/Night', type: 'select', options: ['', 'day', 'night'] },
-    { key: 'project name', label: 'Project Name', type: 'text', placeholder: 'Project name' },
+    { key: 'project name', label: 'Project name', type: 'text', placeholder: 'Project name' },
     { key: 'camera', label: 'Camera', type: 'text', placeholder: 'A' },
     { key: 'director', label: 'Director', type: 'text', placeholder: 'Director name' },
-    { key: 'camera operator', label: 'Camera Operator', type: 'text', placeholder: 'Operator name' },
+    { key: 'camera operator', label: 'Camera operator', type: 'text', placeholder: 'Operator name' },
 ];
 
 function slateFieldClassName(prefix, key) {
@@ -182,7 +214,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
     container.innerHTML = `
         <div class="grid grid-cols-2 gap-3">${html}</div>
         <div class="mt-1 flex justify-end">
-            <button type="button" onclick="toggleSlateFields(this)" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Show all fields</button>
+            <button type="button" onclick="toggleSlateFields(this)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Show all fields</button>
         </div>
     `;
 }
@@ -197,14 +229,19 @@ function toggleSlateFields(buttonEl) {
     buttonEl.innerText = shouldShow ? 'Show fewer fields' : 'Show all fields';
 }
 
+const expandedSlateRows = new Set();
+
 function toggleEventSlateFields(buttonEl) {
     const row = buttonEl.closest('.schedule-row-item');
-    if (!row) return;
-    const extras = row.querySelectorAll('.sch-slate-extra');
-    if (!extras.length) return;
-    const shouldShow = Array.from(extras).some((el) => el.classList.contains('hidden'));
-    extras.forEach((el) => el.classList.toggle('hidden', !shouldShow));
-    buttonEl.innerText = shouldShow ? 'Show fewer fields' : 'Show all fields';
+    const key = row.dataset.rowKey;
+    if (!expandedSlateRows.delete(key)) expandedSlateRows.add(key);
+    showEventSlateFields(row);
+}
+
+function showEventSlateFields(row) {
+    const expanded = expandedSlateRows.has(row.dataset.rowKey);
+    row.querySelector('.sch-slate-fields').classList.toggle('hidden', !expanded);
+    row.querySelector('.sch-slate-button').setAttribute('aria-expanded', String(expanded));
 }
 
 let expandedStreamRows = new Set();
@@ -218,7 +255,7 @@ function toggleEventStreamFields(buttonEl) {
     const shouldShow = fields.style.display === 'none' || fields.classList.contains('hidden');
     fields.style.display = shouldShow ? '' : 'none';
     fields.classList.remove('hidden');
-    buttonEl.innerText = shouldShow ? 'Hide Stream Settings' : 'Stream Settings';
+    buttonEl.setAttribute('aria-expanded', String(shouldShow));
     if (shouldShow) {
         expandedStreamRows.add(key);
         const select = fields.querySelector('.sch-stream-profile');
@@ -241,7 +278,7 @@ function toggleEventStreamFields(buttonEl) {
 function loadWpProfilesIntoSelect(select, currentValue) {
     const url = wpApiUrl(`/api/wp/profiles`);
     fetch(url).then(r => r.json()).then(profiles => {
-        select.innerHTML = '<option value="">None</option>';
+        select.innerHTML = `<option value="">${escHtml(select.dataset.emptyLabel || 'None')}</option>`;
         (Array.isArray(profiles) ? profiles : []).forEach(p => {
             const opt = document.createElement('option');
             opt.value = p.name;
@@ -357,29 +394,29 @@ function onSettingsGroupsTargetSelectionChanged() {
 }
 
 const DECK_SETTINGS_SCOPE_OPTIONS = [
-    { key: 'file format', label: 'File Format' },
-    { key: 'video input', label: 'Video Input' },
-    { key: 'audio input', label: 'Audio Input' },
-    { key: 'audio codec', label: 'Audio Codec' },
-    { key: 'default standard', label: 'Default Standard' },
-    { key: 'audio input channels', label: 'Audio Channels' },
-    { key: 'timecode input', label: 'Timecode Input' },
-    { key: 'timecode output', label: 'Timecode Output' },
-    { key: 'timecode preset', label: 'Timecode Preset' },
-    { key: 'audio meters', label: 'Audio Meters' },
+    { key: 'file format', label: 'File format' },
+    { key: 'video input', label: 'Video input' },
+    { key: 'audio input', label: 'Audio input' },
+    { key: 'audio codec', label: 'Audio codec' },
+    { key: 'default standard', label: 'Default standard' },
+    { key: 'audio input channels', label: 'Audio channels' },
+    { key: 'timecode input', label: 'Timecode input' },
+    { key: 'timecode output', label: 'Timecode output' },
+    { key: 'timecode preset', label: 'Timecode preset' },
+    { key: 'audio meters', label: 'Audio meters' },
     { key: 'reel', label: 'Reel' },
     { key: 'scene id', label: 'Scene ID' },
-    { key: 'shot type', label: 'Shot Type' },
+    { key: 'shot type', label: 'Shot type' },
     { key: 'take', label: 'Take' },
-    { key: 'take scenario', label: 'Take Scenario' },
-    { key: 'take auto inc', label: 'Take Auto Inc' },
-    { key: 'good take', label: 'Good Take' },
+    { key: 'take scenario', label: 'Take scenario' },
+    { key: 'take auto inc', label: 'Take auto inc' },
+    { key: 'good take', label: 'Good take' },
     { key: 'environment', label: 'Environment' },
     { key: 'day night', label: 'Day/Night' },
-    { key: 'project name', label: 'Project Name' },
+    { key: 'project name', label: 'Project name' },
     { key: 'camera', label: 'Camera' },
     { key: 'director', label: 'Director' },
-    { key: 'camera operator', label: 'Camera Operator' },
+    { key: 'camera operator', label: 'Camera operator' },
 ];
 
 function createTempRowKey() {
@@ -445,8 +482,14 @@ function normalizeTypedTime(value) {
     return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
+function formatBitrate(bitsPerSecond) {
+    const value = Number(bitsPerSecond) || 0;
+    if (value >= 1e6) return `${(value / 1e6).toFixed(1)} Mbit/s`;
+    return `${Math.round(value / 1000)} kbit/s`;
+}
+
 function hintBadge(message) {
-    return `<span class="ml-1 inline-flex flex-col align-top group cursor-help" tabindex="0" aria-label="Hint"><span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-slate-700 text-[9px] text-slate-500">?</span><span class="hidden group-hover:block group-focus:block mt-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] normal-case leading-snug text-slate-300 break-words max-w-44">${message}</span></span>`;
+    return `<span class="ml-1 inline-flex flex-col align-top group cursor-help" tabindex="0" aria-label="Hint"><span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-slate-700 text-xs text-slate-500">?</span><span class="hidden group-hover:block group-focus:block mt-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs normal-case leading-snug text-slate-300 break-words max-w-44">${message}</span></span>`;
 }
 
 /** Escape a string for safe insertion into HTML to prevent XSS. */
@@ -474,29 +517,6 @@ function jsArg(value) {
     return escHtml(JSON.stringify(String(value ?? '')));
 }
 
-function openNativePicker(inputEl) {
-    if (!inputEl) return;
-    inputEl.focus();
-    if (typeof inputEl.showPicker === 'function') {
-        try {
-            inputEl.showPicker();
-            return;
-        } catch (_) {
-            // Ignore browsers that block showPicker in certain interaction paths.
-        }
-    }
-    inputEl.click();
-}
-
-function openSiblingPicker(buttonEl, kind) {
-    const row = buttonEl.closest('.schedule-row-item');
-    if (!row) return;
-
-    const isDate = kind === 'date';
-    const input = row.querySelector(isDate ? '.sch-date' : '.sch-time');
-    openNativePicker(input);
-}
-
 function insertEventSlateTemplate(buttonEl) {
     const row = buttonEl.closest('.schedule-row-item');
     if (!row) return;
@@ -522,16 +542,15 @@ function insertEventSlateTemplate(buttonEl) {
 }
 
 function updateAutoModeBadge() {
-    const badge = document.getElementById('hud-mode-badge');
-    if (!badge) return;
-
-    const modeSelect = document.getElementById('cfg-auto-mode');
-    const isAuto = (modeSelect ? modeSelect.value : (localConfigCache.schedule_auto_mode ? 'true' : 'false')) === 'true';
-
-    badge.innerText = isAuto ? 'AUTO' : 'MANUAL';
-    badge.className = isAuto
-        ? 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-        : 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30';
+    const isAuto = document.getElementById('cfg-auto-mode').value === 'true';
+    ['hud-mode-badge', 'wp-hud-mode-badge'].forEach(id => {
+        const badge = document.getElementById(id);
+        badge.innerText = isAuto ? 'Automatic' : 'Manual';
+        badge.title = isAuto ? 'Events become active by their start time.' : 'You choose the active event.';
+        badge.className = `text-xs font-semibold px-1.5 py-0.5 rounded border ${isAuto
+            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+            : 'bg-amber-500/20 text-amber-300 border-amber-500/30'}`;
+    });
 }
 
 function normalizeStageName(stage) {
@@ -695,9 +714,7 @@ function updateScheduleRowsAfterSave() {
         }
         const inScope = isScheduleItemInScope(item);
         const scopeEl = rowEl.querySelector('.sch-scope');
-        scopeEl.innerText = inScope ? 'IN SCOPE' : 'OUT OF SCOPE';
-        scopeEl.classList.toggle('text-emerald-300', inScope);
-        scopeEl.classList.toggle('text-slate-500', !inScope);
+        scopeEl.innerText = inScope ? '' : 'Another stage';
     });
     updateStageSuggestionUI(scheduleDataCache);
     updateActiveScheduleRows();
@@ -771,9 +788,9 @@ function updateStageSuggestionUI(schedule = []) {
     });
 
     if (discoveredStages.length === 0) {
-        sourceLabel.innerText = 'No stage list discovered yet. Sync a plugin to populate stage suggestions.';
+        sourceLabel.innerText = 'Stages from the schedule are suggested here.';
     } else {
-        sourceLabel.innerText = `Plugin stages found: ${discoveredStages.join(', ')}`;
+        sourceLabel.innerText = `Stages in the schedule: ${discoveredStages.join(', ')}`;
     }
 }
 
@@ -794,24 +811,6 @@ function ensureConfigShape(config) {
     return safe;
 }
 
-function insertSlateGlobalTemplate() {
-    const container = document.getElementById('cfg-slate-global-fields');
-    if (!container) return;
-    const existing = buildSlateMetadataFromContainer(container, 'cfg-global');
-
-    const template = {
-        'project name': 'Production Name',
-        'director': 'Director Name',
-        'camera operator': '',
-    };
-    setSlateMetadataInContainer(container, 'cfg-global', { ...template, ...existing });
-}
-
-function insertSlatePerDeckTemplate() {
-    // Kept for backwards compatibility with existing button bindings if any remain.
-    showToast('Per-deck slate metadata is configured in each Deck Settings panel.', 'info');
-}
-
 function updateStageModeUI() {
     const modeEl = document.getElementById('cfg-stage-mode');
     const globalStageEl = document.getElementById('cfg-global-stage');
@@ -821,7 +820,7 @@ function updateStageModeUI() {
     globalStageEl.classList.toggle('opacity-50', isPerDeck);
     document.querySelectorAll('.d-stage').forEach(input => {
         input.disabled = !isPerDeck;
-        input.classList.toggle('opacity-50', !isPerDeck);
+        input.classList.toggle('hidden', !isPerDeck);
     });
 
     mergeVisibleRowsIntoCache();
@@ -912,7 +911,7 @@ async function refreshDashboard() {
         }
         
         if (Object.keys(state).length === 0) {
-            container.innerHTML = `<div class="col-span-2 text-center p-8 border border-dashed border-slate-800 text-slate-500 text-sm rounded-lg">No monitored hardware devices configured. Add hosts to start tracking.</div>`;
+            container.innerHTML = `<div class="col-span-2 text-center p-8 border border-dashed border-slate-800 text-slate-500 text-sm rounded-lg">No decks yet. Add one under Settings, or press Scan network.</div>`;
             return;
         }
 
@@ -931,13 +930,13 @@ async function refreshDashboard() {
             const badgeClass = isRecording
                 ? 'bg-red-500/20 text-red-300 border-red-500/30'
                 : (isPlaying ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 border-slate-700');
-            const statusLabel = item.connected ? (item.status === 'Online' ? 'Online' : item.status) : item.status;
+            const statusLabel = item.connected ? item.status : 'Offline';
             // JSON literals are HTML-escaped before inserting into inline attributes.
             const jsIpAttr = jsArg(ip);
             const jsNameAttr = jsArg(item.name);
             const parsedProgress = parseInt(item.progress, 10);
             const progressPct = Number.isFinite(parsedProgress) ? Math.max(0, Math.min(100, parsedProgress)) : 0;
-            const transferEta = formatEtaSeconds(item.transfer_eta_seconds);
+            const transferEta = progressPct < 100 ? formatEtaSeconds(item.transfer_eta_seconds) : '';
             const playbackSchedule = item.playback_schedule || {};
             const playbackScheduleState = String(playbackSchedule.state || 'idle');
             const playbackScheduleAt = playbackSchedule.play_at ? new Date(playbackSchedule.play_at).toLocaleString() : '';
@@ -954,10 +953,10 @@ async function refreshDashboard() {
                         ${escHtml(statusLabel)}
                     </span>
                 </div>
-                ${item.stage ? `<div class="text-[11px] text-slate-400 mb-2">Stage: ${escHtml(item.stage)}</div>` : ''}
-                ${(item.transport_status && String(item.transport_status) !== String(statusLabel)) ? `<div class="text-[11px] text-slate-300 mb-1">Transport: <span class="text-white">${escHtml(item.transport_status)}</span></div>` : ''}
-                ${item.next_event ? `<div class="text-[11px] text-slate-300 mb-1">Next: <span class="text-white">${escHtml(item.next_event.planned_title || 'Unnamed Event')}</span> (${escHtml(item.next_event.start_time || 'No time')})</div>` : '<div class="text-[11px] text-slate-500 mb-1">Next: No matching schedule event found</div>'}
-                ${item.matched_event ? `<div class="text-[11px] mb-2 ${item.auto_selected ? 'text-emerald-300' : 'text-slate-400'}">Auto Match: ${escHtml(item.matched_event.planned_title)} (${escHtml(item.matched_event.minutes_diff)} min diff)</div>` : '<div class="text-[11px] text-slate-500 mb-2">Auto Match: None within drift window</div>'}
+                ${item.stage ? `<div class="text-xs text-slate-400 mb-2">Stage: ${escHtml(item.stage)}</div>` : ''}
+                ${(item.connected && item.transport_status && String(item.transport_status) !== String(statusLabel)) ? `<div class="text-xs text-slate-300 mb-1">Deck: <span class="text-white">${escHtml(item.transport_status)}</span></div>` : ''}
+                ${item.next_event ? `<div class="text-xs text-slate-300 mb-1">Next event: <span class="text-white">${escHtml(item.next_event.planned_title || 'Unnamed Event')}</span> (${escHtml(item.next_event.start_time || 'No time')})</div>` : '<div class="text-xs text-slate-500 mb-1">Next event: none</div>'}
+                ${item.matched_event ? `<div class="text-xs mb-2 ${item.auto_selected ? 'text-emerald-300' : 'text-slate-400'}">Event now: ${escHtml(item.matched_event.planned_title)}</div>` : '<div class="text-xs text-slate-500 mb-2">Event now: none</div>'}
                 
                 ${item.progress > 0 || item.file ? `
                     <div class="space-y-1">
@@ -968,12 +967,12 @@ async function refreshDashboard() {
                         <div class="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden">
                             <div class="bg-brand-500 h-1.5 rounded-full transition-all duration-300" style="width: ${progressPct}%"></div>
                         </div>
-                        ${transferEta ? `<div class="text-[10px] text-slate-500">ETA: ${escHtml(transferEta)}</div>` : ''}
+                        ${transferEta ? `<div class="text-xs text-slate-500">Time left: ${escHtml(transferEta)}</div>` : ''}
                     </div>
-                ` : `<div class="text-xs text-slate-500 italic">No storage IO operations running</div>`}
+                ` : `<div class="text-xs text-slate-500 italic">No file is being copied</div>`}
 
-                ${item.transfer_error ? `<div class="mt-2 text-[11px] text-red-300" role="alert">${escHtml(item.transfer_error)}</div>` : ''}
-                ${(playbackScheduleState !== 'idle' && playbackScheduleState !== 'cancelled') ? `<div class="mt-2 text-[11px] text-slate-300">Playback Schedule: <span class="text-white">${escHtml(playbackScheduleState)}</span>${playbackScheduleAt ? ` at ${escHtml(playbackScheduleAt)}` : ''}${playbackSchedule.error ? `<div class="text-red-300">${escHtml(playbackSchedule.error)}</div>` : ''}</div>` : ''}
+                ${item.transfer_error ? `<div class="mt-2 text-xs text-red-300" role="alert">${escHtml(item.transfer_error)}</div>` : ''}
+                ${(playbackScheduleState !== 'idle' && playbackScheduleState !== 'cancelled') ? `<div class="mt-2 text-xs text-slate-300">Planned playback: <span class="text-white">${escHtml(playbackScheduleState)}</span>${playbackScheduleAt ? ` at ${escHtml(playbackScheduleAt)}` : ''}${playbackSchedule.error ? `<div class="text-red-300">${escHtml(playbackSchedule.error)}</div>` : ''}</div>` : ''}
 
                 <!-- Per-deck transport controls -->
                 <div class="mt-4 flex items-center gap-2 border-t border-slate-800 pt-3">
@@ -991,11 +990,11 @@ async function refreshDashboard() {
                         <span class="icon icon-stop" aria-hidden="true"></span> Stop
                     </button>
                     <button type="button" onclick="openDeckRecordings(${jsIpAttr}, ${jsNameAttr})"
-                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" aria-label="Deck recordings">
+                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" title="Recordings on the deck" aria-label="Recordings on the deck">
                         <span class="icon icon-recordings" aria-hidden="true"></span>
                     </button>
                     <button type="button" onclick="openDeckSettings(${jsIpAttr}, ${jsNameAttr})"
-                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" aria-label="Deck settings">
+                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" title="Deck settings" aria-label="Deck settings">
                         <span class="icon icon-settings" aria-hidden="true"></span>
                     </button>
                 </div>
@@ -1007,11 +1006,11 @@ async function refreshDashboard() {
         if (recordAllBtn) {
             if (allRecording && Object.keys(state).length > 0) {
                 recordAllBtn.disabled = true;
-                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> All Recording';
+                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> All recording';
                 recordAllBtn.className = 'rounded-md bg-red-900/50 px-4 py-2 text-sm font-semibold text-red-300/50 cursor-not-allowed transition';
             } else {
                 recordAllBtn.disabled = false;
-                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> Record All';
+                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> Record all';
                 recordAllBtn.className = 'rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer';
             }
         }
@@ -1031,7 +1030,7 @@ async function pullConfigurationMatrix() {
         document.getElementById('cfg-drift-minutes').value = localConfigCache.schedule_max_drift_minutes;
         renderSlateFieldInputs('cfg-slate-global-fields', 'cfg-global', localConfigCache.slate_metadata.global || {}, false);
         const slateStatus = document.getElementById('cfg-slate-status');
-        if (slateStatus) slateStatus.innerText = 'Slate metadata is optional.';
+        if (slateStatus) slateStatus.innerText = 'Everything here is optional.';
 
         const stageModeSelect = document.getElementById('cfg-stage-mode');
         if (!stageModeSelect.dataset.bound) {
@@ -1050,6 +1049,8 @@ async function pullConfigurationMatrix() {
         renderConfigDecksList();
         updateStageModeUI();
         updateAutoModeBadge();
+        savedConfigForm = configFormState();
+        updateConfigSaveState();
     } catch (e) { console.error("Failed pulling core platform config profile settings: ", e); }
 }
 
@@ -1072,8 +1073,8 @@ function createDestinationRowElement(path = '') {
     div.className = 'flex gap-2 items-center row-destination-item';
     div.innerHTML = `
         <input type="text" placeholder="/mnt/storage/ingest" aria-label="Destination path" value="${escHtml(path)}" class="dest-path block w-full rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none font-mono">
-        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer p-1" title="Browse host directory"><span class="icon icon-folder" aria-hidden="true"></span></button>
-        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer p-1" title="Browse folders" aria-label="Browse folders"><span class="icon icon-folder" aria-hidden="true"></span></button>
+        <button onclick="this.parentElement.remove()" aria-label="Remove folder" title="Remove folder" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
     `;
     return div;
 }
@@ -1102,14 +1103,14 @@ async function loadStorageDestinations() {
         const destinations = destsData.storage_destinations || [];
 
         if (destinations.length === 0) {
-            list.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">No storage plugins configured.</div>';
+            list.innerHTML = '<div class="text-xs text-slate-500 px-2 py-2">No storage added.</div>';
             return;
         }
 
         list.innerHTML = '';
         destinations.forEach(dest => {
             const row = document.createElement('div');
-            row.className = 'flex gap-2 items-center px-2 py-2 border border-slate-800 rounded bg-slate-950 text-[11px]';
+            row.className = 'flex gap-2 items-center px-2 py-2 border border-slate-800 rounded bg-slate-950 text-xs';
             const pluginLabel = availableStoragePlugins.find(p => p.storage_type === dest.plugin_type)?.label || dest.plugin_type;
             const queue = dest.queue_status || {};
             const queueSummary = [];
@@ -1127,14 +1128,14 @@ async function loadStorageDestinations() {
                 <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2">
                         <span class="text-slate-200 font-medium truncate">${escHtml(dest.label)}</span>
-                        <span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(pluginLabel)}</span>
+                        <span class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(pluginLabel)}</span>
                         ${initialDot}
                     </div>
-                    <div class="text-[10px] text-slate-500 mt-0.5">Queue: ${escHtml(queueText)}</div>
+                    <div class="text-xs text-slate-500 mt-0.5">Queue: ${escHtml(queueText)}</div>
                 </div>
                 <div class="flex items-center gap-1">
-                    <button onclick="editStorageDestination(${jsArg(dest.id)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
-                    <button onclick="deleteStorageDestination(${jsArg(dest.id)}, ${jsArg(dest.label)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
+                    <button onclick="editStorageDestination(${jsArg(dest.id)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
+                    <button onclick="deleteStorageDestination(${jsArg(dest.id)}, ${jsArg(dest.label)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Remove</button>
                 </div>
             `;
             list.appendChild(row);
@@ -1142,7 +1143,7 @@ async function loadStorageDestinations() {
         });
     } catch (e) {
         console.error('Failed to load storage destinations:', e);
-        list.innerHTML = '<div class="text-[11px] text-rose-400 px-2 py-2">Failed to load storage destinations.</div>';
+        list.innerHTML = '<div class="text-xs text-rose-400 px-2 py-2">Failed to load storage destinations.</div>';
     }
 }
 
@@ -1264,7 +1265,7 @@ function onStoragePluginTypeChanged() {
     if (storageType === 'sharepoint') {
         const helper = document.createElement('div');
         helper.innerHTML = `
-            <button type="button" onclick="listSharepointSites()" class="mt-2 text-[11px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 hover:text-white transition cursor-pointer">List available sites</button>
+            <button type="button" onclick="listSharepointSites()" class="mt-2 text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 hover:text-white transition cursor-pointer">List available sites</button>
             <div id="sd-sharepoint-sites" class="mt-2 space-y-1"></div>
         `;
         fieldsContainer.appendChild(helper);
@@ -1275,7 +1276,7 @@ async function listSharepointSites() {
     const container = document.getElementById('sd-sharepoint-sites');
     if (!container) return;
     const config = collectStorageConfigFields();
-    container.innerHTML = '<div class="text-[10px] text-slate-500">Loading sites…</div>';
+    container.innerHTML = '<div class="text-xs text-slate-500">Loading sites…</div>';
     try {
         const res = await hdFetch('/api/storage/sharepoint/sites', {
             method: 'POST',
@@ -1284,21 +1285,21 @@ async function listSharepointSites() {
         });
         const data = await res.json();
         if (!data.ok) {
-            container.innerHTML = `<div class="text-[10px] text-rose-400">${escHtml(data.error || 'Failed to list sites')}</div>`;
+            container.innerHTML = `<div class="text-xs text-rose-400">${escHtml(data.error || 'Failed to list sites')}</div>`;
             return;
         }
         if (!data.sites || data.sites.length === 0) {
-            container.innerHTML = '<div class="text-[10px] text-slate-500">No sites returned for this tenancy.</div>';
+            container.innerHTML = '<div class="text-xs text-slate-500">No sites returned for this tenancy.</div>';
             return;
         }
         container.innerHTML = data.sites.map(s => `
-                <button type="button" onclick="selectSharepointSite(${jsArg(s.site_url)}, ${jsArg(s.display || s.site_url)})" class="block w-full text-left text-[10px] text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded px-2 py-1">
+                <button type="button" onclick="selectSharepointSite(${jsArg(s.site_url)}, ${jsArg(s.display || s.site_url)})" class="block w-full text-left text-xs text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded px-2 py-1">
                 <span class="font-medium">${escHtml(s.displayName || s.hostname || 'Site')}</span>
                 <span class="text-slate-500"> — ${escHtml(s.display || s.site_url)}</span>
             </button>
         `).join('');
     } catch (e) {
-        container.innerHTML = '<div class="text-[10px] text-rose-400">Request failed.</div>';
+        container.innerHTML = '<div class="text-xs text-rose-400">Request failed.</div>';
     }
 }
 
@@ -1307,7 +1308,7 @@ function selectSharepointSite(siteUrl, display) {
     if (input) input.value = siteUrl;
     const label = display || siteUrl;
     const container = document.getElementById('sd-sharepoint-sites');
-    if (container) container.innerHTML = `<div class="text-[10px] text-emerald-400">Selected: ${escHtml(label)}</div>`;
+    if (container) container.innerHTML = `<div class="text-xs text-emerald-400">Selected: ${escHtml(label)}</div>`;
 }
 
 async function testStorageConnection() {
@@ -1316,13 +1317,13 @@ async function testStorageConnection() {
     const storageType = typeSelect.value;
     if (!storageType) {
         testStatus.textContent = 'Select a plugin type first.';
-        testStatus.className = 'text-[11px] text-amber-400';
+        testStatus.className = 'text-xs text-amber-400';
         return;
     }
 
     const config = collectStorageConfigFields();
     testStatus.textContent = 'Testing...';
-    testStatus.className = 'text-[11px] text-slate-400';
+    testStatus.className = 'text-xs text-slate-400';
 
     try {
         const res = await hdFetch(`/api/storage-plugins/${encodeURIComponent(storageType)}/test`, {
@@ -1333,14 +1334,14 @@ async function testStorageConnection() {
         const data = await res.json();
         if (data.ok) {
             testStatus.textContent = data.message || 'Connection OK';
-            testStatus.className = 'text-[11px] text-emerald-400';
+            testStatus.className = 'text-xs text-emerald-400';
         } else {
             testStatus.textContent = data.message || 'Connection failed';
-            testStatus.className = 'text-[11px] text-rose-400';
+            testStatus.className = 'text-xs text-rose-400';
         }
     } catch (e) {
-        testStatus.textContent = 'Test failed: could not reach backend.';
-        testStatus.className = 'text-[11px] text-rose-400';
+        testStatus.textContent = 'Test failed: The server cannot be reached.';
+        testStatus.className = 'text-xs text-rose-400';
     }
 }
 
@@ -1394,7 +1395,7 @@ async function saveStorageDestination() {
         loadStorageDestinations();
         showToast('Storage destination saved.', 'success');
     } catch (e) {
-        showToast('Save failed: Could not reach backend.', 'error');
+        showToast('Save failed: The server cannot be reached.', 'error');
     }
 }
 
@@ -1410,7 +1411,7 @@ async function editStorageDestination(destId) {
 }
 
 async function deleteStorageDestination(destId, label) {
-    if (!confirm(`Delete storage destination "${label}"?`)) return;
+    if (!await askUser(`Delete the storage destination "${label}"?`, { confirmLabel: 'Delete', danger: true })) return;
     try {
         const res = await hdFetch(`/api/storage-destinations/${encodeURIComponent(destId)}`, { method: 'DELETE' });
         if (res.ok) {
@@ -1420,7 +1421,7 @@ async function deleteStorageDestination(destId, label) {
             showToast('Delete failed.', 'error');
         }
     } catch (e) {
-        showToast('Delete failed: Could not reach backend.', 'error');
+        showToast('Delete failed: The server cannot be reached.', 'error');
     }
 }
 
@@ -1442,14 +1443,15 @@ function renderConfigDecksList() {
 }
 
 function createDeckRowElement(name='', ip='', stage='', port='9993') {
+    const perDeck = document.getElementById('cfg-stage-mode').value === 'per_deck';
     const div = document.createElement('div');
-    div.className = 'flex gap-2 items-center row-deck-item';
+    div.className = 'flex flex-wrap gap-2 items-center row-deck-item';
     div.innerHTML = `
-        <input type="text" placeholder="Device Label" aria-label="Device name" value="${escHtml(name)}" class="d-name block w-1/4 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <input type="text" placeholder="IP / Hostname" aria-label="IP address or hostname" value="${escHtml(ip)}" class="d-ip block w-1/4 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="d-port block w-1/6 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" class="d-stage block w-1/4 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <input type="text" placeholder="Deck name" aria-label="Device name" value="${escHtml(name)}" class="d-name block w-1/4 min-w-0 flex-1 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
+        <input type="text" placeholder="IP address" aria-label="IP address or hostname" value="${escHtml(ip)}" class="d-ip block w-1/3 min-w-0 flex-1 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
+        <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="d-port block w-16 shrink-0 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
+        <button onclick="this.parentElement.remove()" aria-label="Remove deck" title="Remove deck" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" ${perDeck ? '' : 'disabled'} class="d-stage ${perDeck ? '' : 'hidden'} w-full rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
     `;
     return div;
 }
@@ -1486,15 +1488,103 @@ function deckRowProblems() {
     return problems;
 }
 
-function addDiscoveredDeck(buttonEl, ip) {
-    const names = new Set(deckFormRows().map(row => row.name));
-    let name = 'New_HyperDeck';
-    for (let number = 2; names.has(name); number += 1) name = `New_HyperDeck_${number}`;
-    addDeckToConfigRow(name, ip);
-    buttonEl.disabled = true;
-    buttonEl.innerText = 'Added';
-    showToast(`${name} was added to the list. Rename it if you like, then save the settings.`, 'info', 6000);
+/** List the devices that a scan found, each with a button to add it. */
+function renderDiscoveryList(list, devices, onAdd) {
+    list.innerHTML = '';
+    if (devices.length === 0) {
+        list.innerHTML = '<li class="text-sm p-4 text-slate-400 text-center">No devices were found.</li>';
+        return;
+    }
+    devices.forEach(device => {
+        const li = document.createElement('li');
+        li.className = 'py-2.5 flex justify-between items-center gap-3 text-sm text-slate-200';
+        li.innerHTML = `
+            <div class="min-w-0">
+                <span class="font-mono font-medium">${escHtml(device.ip)}</span>
+                ${device.label ? `<span class="ml-2" translate="no">${escHtml(device.label)}</span>` : ''}
+                ${device.existing ? `<div class="text-xs text-emerald-300 mt-0.5">Already added as ${escHtml(device.existing)}</div>` : ''}
+            </div>
+            <button class="text-xs px-3 py-1.5 rounded border bg-brand-600/30 text-brand-300 border-brand-500/30 enabled:hover:bg-brand-600 enabled:hover:text-white enabled:cursor-pointer disabled:opacity-60 transition"></button>
+        `;
+        const button = li.querySelector('button');
+        button.innerText = device.existing ? 'Added' : 'Add';
+        button.disabled = !!device.existing;
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            if (await onAdd(device)) button.innerText = 'Added';
+            else button.disabled = false;
+        });
+        list.appendChild(li);
+    });
 }
+
+/** Return the name, with a number after it when it is taken. */
+function uniqueName(base, taken) {
+    let name = base;
+    for (let number = 2; taken.has(name); number += 1) name = `${base}_${number}`;
+    return name;
+}
+
+function addDiscoveredDeck({ ip }) {
+    const name = uniqueName('New_HyperDeck', new Set(deckFormRows().map(row => row.name)));
+    addDeckToConfigRow(name, ip);
+    showToast(`${name} was added to the settings. Rename it if you like, then save.`, 'info', 6000);
+    return true;
+}
+
+function collectConfigForm() {
+    const valueOf = id => document.getElementById(id).value;
+    const drift = Number.parseInt(valueOf('cfg-drift-minutes') || '45', 10);
+    const hyperdecks = {};
+    const deck_stages = {};
+    document.querySelectorAll('.row-deck-item').forEach(el => {
+        const name = el.querySelector('.d-name').value.trim();
+        const ip = el.querySelector('.d-ip').value.trim();
+        const port = Number.parseInt(el.querySelector('.d-port').value || '9993', 10);
+        const stage = el.querySelector('.d-stage').value.trim();
+        if (!name || !ip) return;
+        hyperdecks[name] = port === 9993 ? ip : { ip, port };
+        if (stage) deck_stages[name] = stage;
+    });
+
+    return {
+        destinations: Array.from(document.querySelectorAll('.dest-path'), el => el.value.trim()).filter(Boolean),
+        filename_template: valueOf('cfg-template'),
+        hyperdecks,
+        stage_mode: valueOf('cfg-stage-mode'),
+        global_stage: valueOf('cfg-global-stage').trim(),
+        deck_stages,
+        schedule_auto_mode: valueOf('cfg-auto-mode') === 'true',
+        schedule_max_drift_minutes: Number.isFinite(drift) ? Math.max(0, drift) : 45,
+        slate_metadata: {
+            global: buildSlateMetadataFromContainer(document.getElementById('cfg-slate-global-fields'), 'cfg-global'),
+        },
+    };
+}
+
+let savedConfigForm = ''; // The form as it was when it was loaded.
+
+function configFormState() {
+    return JSON.stringify([collectConfigForm(), deckFormRows().filter(row => row.name || row.ip)]);
+}
+
+function hasUnsavedConfig() {
+    return savedConfigForm !== '' && configFormState() !== savedConfigForm;
+}
+
+function updateConfigSaveState() {
+    const unsaved = hasUnsavedConfig();
+    const status = document.getElementById('cfg-save-status');
+    status.textContent = unsaved ? 'You have changes that are not saved.' : 'All settings are saved.';
+    status.classList.toggle('text-amber-300', unsaved);
+    status.classList.toggle('text-slate-400', !unsaved);
+}
+
+['input', 'change', 'click'].forEach(type => {
+    // Buttons change the form in their own handlers, so look again when those have run.
+    document.addEventListener(type, () => { if (savedConfigForm) setTimeout(updateConfigSaveState); });
+});
+window.addEventListener('beforeunload', event => { if (hasUnsavedConfig()) event.preventDefault(); });
 
 async function saveConfigToServer() {
     if (!localConfigCache.hyperdecks) {
@@ -1502,57 +1592,13 @@ async function saveConfigToServer() {
         showToast('The settings have not loaded, so nothing was saved. Reload the page.', 'error');
         return;
     }
-    const filename_template = document.getElementById('cfg-template').value;
-    const stage_mode = document.getElementById('cfg-stage-mode').value;
-    const global_stage = document.getElementById('cfg-global-stage').value.trim();
-    const schedule_auto_mode = document.getElementById('cfg-auto-mode').value === 'true';
-    const schedule_max_drift_minutes = Number.parseInt(document.getElementById('cfg-drift-minutes').value || '45', 10);
-    const slateStatus = document.getElementById('cfg-slate-status');
-
-    const slateGlobalRoot = document.getElementById('cfg-slate-global-fields');
-    const slateGlobal = buildSlateMetadataFromContainer(slateGlobalRoot, 'cfg-global');
-    
-    const destinations = [];
-    document.querySelectorAll('.row-destination-item').forEach(el => {
-        const path = el.querySelector('.dest-path').value.trim();
-        if (path) destinations.push(path);
-    });
-
-    const hyperdecks = {};
-    const deck_stages = {};
     const problems = deckRowProblems();
     if (problems.length > 0) {
         showToast(`Settings were not saved. ${problems.join(' ')}`, 'error', 8000);
         return;
     }
-    document.querySelectorAll('.row-deck-item').forEach(el => {
-        const name = el.querySelector('.d-name').value.trim();
-        const ip = el.querySelector('.d-ip').value.trim();
-        const port = parseInt(el.querySelector('.d-port').value.trim() || '9993', 10);
-        const stage = el.querySelector('.d-stage').value.trim();
-        if(name && ip) {
-            if (port && port !== 9993) {
-                hyperdecks[name] = { ip, port };
-            } else {
-                hyperdecks[name] = ip;
-            }
-            if (stage) deck_stages[name] = stage;
-        }
-    });
-
-    const payload = {
-        destinations,
-        filename_template,
-        hyperdecks,
-        stage_mode,
-        global_stage,
-        deck_stages,
-        schedule_auto_mode,
-        schedule_max_drift_minutes: Number.isFinite(schedule_max_drift_minutes) ? Math.max(0, schedule_max_drift_minutes) : 45,
-        slate_metadata: {
-            global: slateGlobal,
-        },
-    };
+    const slateStatus = document.getElementById('cfg-slate-status');
+    const payload = collectConfigForm();
     try {
         const res = await hdFetch('/api/config', {
             method: 'POST',
@@ -1565,9 +1611,9 @@ async function saveConfigToServer() {
             if (warnings.length > 0) {
                 showToast(`Saved with warnings: ${warnings.join('; ')}`, 'warning', 6000);
             } else {
-                showToast('Configuration updated and reloaded cleanly!', 'success');
+                showToast('Settings saved.', 'success');
             }
-            if (slateStatus) slateStatus.innerText = 'Slate metadata saved.';
+            if (slateStatus) slateStatus.innerText = 'Everything here is optional.';
             pullConfigurationMatrix();
         } else {
             const data = await res.json().catch(() => ({}));
@@ -1582,43 +1628,22 @@ async function triggerDiscovery() {
     const list = document.getElementById('discovery-list');
     
     btn.disabled = true;
-    btn.innerText = "Scanning Subnet...";
+    btn.innerText = "Scanning…";
     panel.classList.remove('hidden');
-    list.innerHTML = '<li class="text-sm p-4 text-slate-500 italic text-center animate-pulse">Scanning local subnet structure for active HyperDeck control slots...</li>';
+    list.innerHTML = '<li class="text-sm p-4 text-slate-500 italic text-center animate-pulse">Looking for HyperDecks on the network…</li>';
     
     try {
         const res = await hdFetch('/api/discover');
         const data = await res.json();
-        document.getElementById('discovery-subnet').innerText = `Scan Profile Target Base Range: ${data.subnet_scanned}`;
+        document.getElementById('discovery-subnet').innerText = `Searched network: ${data.subnet_scanned}`;
 
-        const existingDeckByEndpoint = new Map(deckFormRows().map(row => [row.ip, row.name || row.ip]));
-        
-        if(data.found.length === 0) {
-            list.innerHTML = '<li class="text-sm p-4 text-slate-400 text-center">No responsive production decks identified on default listening vectors.</li>';
-        } else {
-            list.innerHTML = '';
-            data.found.forEach(ip => {
-                const existingDeckName = existingDeckByEndpoint.get(ip);
-                const alreadyAdded = !!existingDeckName;
-                const li = document.createElement('li');
-                li.className = "py-2.5 flex justify-between items-center text-sm text-slate-200";
-                li.innerHTML = `
-                    <div class="min-w-0">
-                        <span class="font-mono font-medium">${escHtml(ip)}</span>
-                        ${alreadyAdded ? `<div class="text-[11px] text-emerald-300 mt-0.5">Already added as ${escHtml(existingDeckName)}</div>` : ''}
-                    </div>
-                    <button ${alreadyAdded ? 'disabled' : `onclick="addDiscoveredDeck(this, ${jsArg(ip)})"`} class="text-xs px-2 py-1 rounded border transition ${alreadyAdded ? 'bg-emerald-600/10 text-emerald-300 border-emerald-500/30 cursor-not-allowed' : 'bg-brand-600/30 text-brand-400 border-brand-500/30 hover:bg-brand-600 hover:text-white cursor-pointer'}">
-                        ${alreadyAdded ? 'Already Added' : '+ Add to System'}
-                    </button>
-                `;
-                list.appendChild(li);
-            });
-        }
+        const existing = new Map(deckFormRows().map(row => [row.ip, row.name || row.ip]));
+        renderDiscoveryList(list, data.found.map(ip => ({ ip, existing: existing.get(ip) })), addDiscoveredDeck);
     } catch(e) { 
-        list.innerHTML = '<li class="text-sm p-4 text-rose-500 text-center">An processing exception halted network sweeps early.</li>';
+        list.innerHTML = '<li class="text-sm p-4 text-rose-500 text-center">The scan failed. Check the network connection and try again.</li>';
     }
     btn.disabled = false;
-    btn.innerText = "Scan Network";
+    btn.innerText = "Scan network";
 }
 
 function insertToken(token) {
@@ -1636,7 +1661,7 @@ function insertToken(token) {
 async function navigateFolder(targetPath = "") {
     const url = hdApiUrl(`/api/browse?path=${encodeURIComponent(targetPath)}`);
     const list = document.getElementById('modal-folder-list');
-    list.innerHTML = '<li class="text-slate-500 text-center p-4 italic">Querying host path...</li>';
+    list.innerHTML = '<li class="text-slate-500 text-center p-4 italic">Loading folders…</li>';
     
     try {
         const res = await fetch(url);
@@ -1658,7 +1683,7 @@ async function navigateFolder(targetPath = "") {
         upBtn.style.opacity = upBtn.disabled ? "0.4" : "1";
 
         if(data.directories.length === 0) {
-            list.innerHTML = '<li class="text-slate-500 text-center p-4 italic">This folder contains no subdirectories.</li>';
+            list.innerHTML = '<li class="text-slate-500 text-center p-4 italic">This folder has no subfolders.</li>';
             return;
         }
 
@@ -1675,7 +1700,7 @@ async function navigateFolder(targetPath = "") {
             list.appendChild(li);
         });
     } catch (e) {
-        list.innerHTML = `<li class="text-rose-500 text-center p-4">Error loading structural contents. Check read access variables.</li>`;
+        list.innerHTML = `<li class="text-rose-500 text-center p-4">The folder cannot be read. Check that the app has access to it.</li>`;
     }
 }
 
@@ -1689,7 +1714,7 @@ function openFolderBrowser(inputEl) {
 function renderQuickAccessSidebar() {
     const list = document.getElementById('modal-quick-access');
     if (!list) return;
-    list.innerHTML = '<li class="text-slate-500 text-[10px] px-2 py-1">Loading...</li>';
+    list.innerHTML = '<li class="text-slate-500 text-xs px-2 py-1">Loading...</li>';
     hdFetch('/api/browse/roots').then(r => r.json()).then(data => {
         list.innerHTML = '';
         const roots = data.roots || [];
@@ -1700,7 +1725,7 @@ function renderQuickAccessSidebar() {
             list.appendChild(li);
         });
     }).catch(() => {
-        list.innerHTML = '<li class="text-slate-500 text-[10px] px-2 py-1">Failed to load</li>';
+        list.innerHTML = '<li class="text-slate-500 text-xs px-2 py-1">Failed to load</li>';
     });
 }
 
@@ -1724,14 +1749,14 @@ function updateLiveStagingHUD(id, title) {
     const clearBtn = document.getElementById('btn-clear-context');
 
     if (!id || id === 'default') {
-        hudTitle.innerText = "Default (Time & Date Fallback)";
+        hudTitle.innerText = "None";
         hudTitle.className = "text-sm font-medium text-slate-400 italic";
-        hudId.innerText = "Filename pattern: YYYYMMDD_HHMM_[DeckName].mov";
+        hudId.innerText = "Recordings are named by date, time and deck.";
         clearBtn.classList.add('hidden');
     } else {
         hudTitle.innerText = title;
         hudTitle.className = "text-sm font-semibold text-white truncate";
-        hudId.innerText = `Target Token: {planned_title} ➔ "${title.replace(/\s+/g, '_')}"`;
+        hudId.innerText = 'Recordings get this title.';
         clearBtn.classList.remove('hidden');
     }
 }
@@ -1782,46 +1807,47 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
     div.dataset.platform = item.platform || '';
     div.draggable = true;
     div.innerHTML = `
-        <div class="grid grid-cols-12 gap-2 items-end">
-            <div class="col-span-1 flex items-center justify-center cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 drag-handle" title="Drag to reorder">⠿</div>
-            <label class="col-span-3 text-[10px] text-slate-400 space-y-1">
-                <span class="block">Event ID ${hintBadge('Optional. Auto-generated on save if blank.')}</span>
-                <input type="text" title="Optional. Auto-generated on save if blank." placeholder="event_001" value="${escAttr(item.id)}" class="sch-id block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-            </label>
-            <label class="col-span-7 text-[10px] text-slate-400 space-y-1">
-                <span class="block">Planned Title ${hintBadge('Human-readable event name used for matching and filename tokens.')}</span>
-                <input type="text" title="Human-readable event name used for matching and filename tokens." placeholder="Evening Service" value="${escAttr(item.planned_title)}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-            </label>
-            <button onclick="deleteScheduleRow(this)" class="col-span-1 self-center mt-4 text-rose-400/90 hover:text-rose-300 text-[12px] px-1 cursor-pointer" title="Delete this metadata row"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <div class="flex items-end gap-2">
+            <div class="self-center cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 drag-handle" title="Drag to reorder">⠿</div>
+            <div class="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,2fr)_8.5rem_6.5rem_minmax(0,1fr)]">
+                <label class="col-span-2 sm:col-span-1 text-xs text-slate-400 space-y-1">
+                    <span class="block">Title</span>
+                    <input type="text" placeholder="Evening Service" value="${escAttr(item.planned_title)}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                </label>
+                <label class="text-xs text-slate-400 space-y-1">
+                    <span class="block">Date</span>
+                    <input type="date" value="${datePart}" class="sch-date block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                </label>
+                <label class="text-xs text-slate-400 space-y-1">
+                    <span class="block">Time</span>
+                    <input type="time" step="60" value="${timePart}" class="sch-time block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                </label>
+                <label class="col-span-2 sm:col-span-1 text-xs text-slate-400 space-y-1">
+                    <span class="block">Stage</span>
+                    <input type="text" list="cfg-stage-options" title="Leave empty if the event is for every stage." placeholder="All stages" value="${escAttr(stage)}" class="sch-stage block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                </label>
+            </div>
+            <button onclick="deleteScheduleRow(this)" class="text-rose-400/90 hover:text-rose-300 text-xs px-1 cursor-pointer" title="Delete event" aria-label="Delete event"><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
-        <div class="mt-2 grid grid-cols-12 gap-2 items-end">
-            <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
-                <span class="block">Date ${hintBadge('Capture date used for schedule matching.')}</span>
-                <div class="flex items-center gap-1">
-                    <input type="date" title="Capture date used for schedule matching." value="${datePart}" class="sch-date block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-                    <button type="button" onclick="openSiblingPicker(this, 'date')" title="Open date picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer"><span class="icon icon-calendar" aria-hidden="true"></span></button>
-                </div>
-            </label>
-            <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
-                <span class="block">Time ${hintBadge('Capture start time used for drift matching.')}</span>
-                <div class="flex items-center gap-1">
-                    <input type="time" step="60" title="Capture start time used for drift matching." value="${timePart}" class="sch-time block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-                    <button type="button" onclick="openSiblingPicker(this, 'time')" title="Open time picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer"><span class="icon icon-clock" aria-hidden="true"></span></button>
-                </div>
-            </label>
-            <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
-                <span class="block">Stage ${hintBadge('Optional. Leave blank to match regardless of stage.')}</span>
-                <input type="text" list="cfg-stage-options" title="Optional. Leave blank to match regardless of stage." placeholder="Main Stage" value="${escAttr(stage)}" class="sch-stage block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-            </label>
+        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            <button onclick="selectActiveFromRow(this)" class="text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Set active</button>
+            <button onclick="wpPushEventToDevices(this)" class="wp-stream-toggle text-brand-400 hover:text-brand-300 font-medium cursor-pointer" style="display:none">Send to devices</button>
+            <button type="button" onclick="toggleEventStreamFields(this)" class="sch-stream-button wp-stream-toggle text-slate-400 hover:text-slate-200 font-medium cursor-pointer" style="display:none" aria-expanded="false">Stream settings</button>
+            <button type="button" onclick="toggleEventSlateFields(this)" class="sch-slate-button text-slate-400 hover:text-slate-200 font-medium cursor-pointer" aria-expanded="false">ID and slate</button>
+            <span class="sch-scope ml-auto text-slate-500">${inScope ? '' : 'Another stage'}</span>
+            <span class="sch-live rounded bg-brand-600/30 px-1.5 py-0.5 text-brand-300 ${isActive ? '' : 'hidden'}">Active</span>
         </div>
-        <div class="mt-2">
-            <label class="text-[10px] text-slate-400 space-y-1 block">
-                <span class="block">Per-Event Slate Metadata ${hintBadge('Optional per-event metadata used when this event is matched during record.')}</span>
+        <div class="sch-slate-fields mt-2 space-y-2 hidden">
+            <label class="block text-xs text-slate-400 space-y-1">
+                <span class="block">Event ID ${hintBadge('Optional. Created when the event is saved.')}</span>
+                <input type="text" placeholder="event_001" value="${escAttr(item.id)}" class="sch-id block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+            </label>
+            <div class="text-xs text-slate-400 space-y-1">
+                <span class="block">Slate for this event ${hintBadge('Used for recordings of this event.')}</span>
                 <div class="grid grid-cols-2 gap-2">
-                    ${SLATE_FIELD_CONFIG.map((field, idx) => {
+                    ${SLATE_FIELD_CONFIG.map(field => {
                         const klass = slateFieldClassName('sch', field.key);
                         const current = escHtml(String(slateMetadata[field.key] || ''));
-                        const hiddenClass = idx >= 4 ? 'sch-slate-extra hidden' : '';
                         if (field.type === 'select') {
                             const options = (field.options || []).map((option) => {
                                 const selected = String(option) === String(slateMetadata[field.key] || '') ? 'selected' : '';
@@ -1829,9 +1855,9 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                                 return `<option value="${escHtml(option)}" ${selected}>${escHtml(label)}</option>`;
                             }).join('');
                             return `
-                                <label class="${hiddenClass} text-[10px] text-slate-400 space-y-1">
+                                <label class="text-xs text-slate-400 space-y-1">
                                     <span class="block">${escHtml(field.label)}</span>
-                                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                                         ${options}
                                     </select>
                                 </label>
@@ -1843,35 +1869,29 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                             field.placeholder ? `placeholder="${escHtml(field.placeholder)}"` : '',
                         ].filter(Boolean).join(' ');
                         return `
-                            <label class="${hiddenClass} text-[10px] text-slate-400 space-y-1">
+                            <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">${escHtml(field.label)}</span>
-                                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                             </label>
                         `;
                     }).join('')}
                 </div>
-            </label>
+            </div>
             <div class="mt-1 flex justify-end gap-2">
-                <button type="button" onclick="toggleEventSlateFields(this)" class="text-[10px] text-slate-400 hover:text-slate-200 font-medium cursor-pointer">Show all fields</button>
-                <button type="button" onclick="insertEventSlateTemplate(this)" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Insert Slate Template</button>
+                <button type="button" onclick="insertEventSlateTemplate(this)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Fill in standard values</button>
             </div>
         </div>
-        <div class="mt-2 flex items-center gap-1.5">
-            <span class="sch-scope text-[10px] ${inScope ? 'text-emerald-300' : 'text-slate-500'}">${inScope ? 'IN SCOPE' : 'OUT OF SCOPE'}</span>
-        </div>
-        <div class="mt-1.5 wp-stream-toggle" style="display:none">
-            <button type="button" onclick="toggleEventStreamFields(this)" class="text-[10px] text-slate-400 hover:text-slate-200 font-medium cursor-pointer">Stream Settings</button>
-            <div class="sch-stream-fields hidden mt-2 grid grid-cols-3 gap-2">
-                <label class="text-[10px] text-slate-400 space-y-1">
+        <div class="sch-stream-fields hidden mt-2 grid grid-cols-3 gap-2">
+                <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Protocol</span>
-                    <select onchange="wpOnRowProtocolChanged(this)" class="sch-protocol block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                    <select onchange="wpOnRowProtocolChanged(this)" class="sch-protocol block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                         <option value="rtmp" ${item.protocol === 'rtmp' || !item.protocol ? 'selected' : ''}>RTMP</option>
                         <option value="srt" ${item.protocol === 'srt' ? 'selected' : ''}>SRT</option>
                     </select>
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1">
+                <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Quality</span>
-                    <select class="sch-quality block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                    <select class="sch-quality block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                         <option value="Streaming High" ${item.quality === 'Streaming High' ? 'selected' : ''}>Streaming High</option>
                         <option value="Streaming Medium" ${item.quality === 'Streaming Medium' || !item.quality ? 'selected' : ''}>Streaming Medium</option>
                         <option value="Streaming Low" ${item.quality === 'Streaming Low' ? 'selected' : ''}>Streaming Low</option>
@@ -1880,9 +1900,9 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                         <option value="HyperDeck Low" ${item.quality === 'HyperDeck Low' ? 'selected' : ''}>HyperDeck Low</option>
                     </select>
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1">
+                <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Video Mode</span>
-                    <select class="sch-video-mode block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                    <select class="sch-video-mode block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                         <option value="Auto" ${item.video_mode === 'Auto' || !item.video_mode ? 'selected' : ''}>Auto</option>
                         <option value="1080p59.94" ${item.video_mode === '1080p59.94' ? 'selected' : ''}>1080p59.94</option>
                         <option value="1080p50" ${item.video_mode === '1080p50' ? 'selected' : ''}>1080p50</option>
@@ -1890,55 +1910,48 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                         <option value="720p60" ${item.video_mode === '720p60' ? 'selected' : ''}>720p60</option>
                     </select>
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Primary URL</span>
-                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="rtmp://..." class="sch-primary-url block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="rtmp://..." class="sch-primary-url block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Primary Key</span>
-                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="stream-key" class="sch-primary-key block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="stream-key" class="sch-primary-key block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Backup URL</span>
-                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="rtmp://..." class="sch-backup-url block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="rtmp://..." class="sch-backup-url block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Backup Key</span>
-                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="stream-key" class="sch-backup-key block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="stream-key" class="sch-backup-key block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">SRT Primary</span>
-                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-primary block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-primary block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">SRT Passphrase</span>
-                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="optional" class="sch-srt-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="optional" class="sch-srt-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">SRT Backup</span>
-                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-backup block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-backup block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
+                <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">SRT Backup Passphrase</span>
-                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="optional" class="sch-srt-backup-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="optional" class="sch-srt-backup-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
                 </label>
-                <label class="text-[10px] text-slate-400 space-y-1">
+                <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Stream Profile</span>
-                    <select onchange="wpOnRowProfileChanged(this)" class="sch-stream-profile block w-full rounded border border-slate-800 bg-slate-950 text-[11px] px-2 py-1 text-slate-200 focus:outline-none">
+                    <select onchange="wpOnRowProfileChanged(this)" class="sch-stream-profile block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
                         <option value="">None</option>
                         ${item.stream_profile ? `<option value="${escAttr(item.stream_profile)}" selected>${escHtml(item.stream_profile)}</option>` : ''}
                     </select>
                 </label>
             </div>
-        </div>
-        <div class="mt-1.5 flex justify-between items-center text-[10px]">
-            <div class="flex gap-3">
-                <button onclick="selectActiveFromRow(this)" class="text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Set Active</button>
-                <button onclick="wpPushEventToDevices(this)" class="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer">Push</button>
-            </div>
-            <span class="sch-live rounded bg-brand-600/30 px-1.5 py-0.5 text-brand-300 ${isActive ? '' : 'hidden'}">LIVE</span>
-        </div>
     `;
+    showEventSlateFields(div);
     markScheduleRowSynced(div);
     return div;
 }
@@ -1971,10 +1984,10 @@ function renderScheduleMatrix(schedule = [], preserveCache = false) {
 
     if (!Array.isArray(fullSchedule) || fullSchedule.length === 0) {
         const empty = document.createElement('div');
-        empty.className = 'text-[11px] text-slate-500 italic px-1 py-1';
-        empty.innerText = currentPluginSelection ? 'No schedule mappings loaded. Append rows manually or sync a plugin.' : 'Manual mode is active. Append rows below to build the schedule.';
+        empty.className = 'text-xs text-slate-500 italic px-1 py-1';
+        empty.innerText = currentPluginSelection ? 'No events yet. Add one below, or fetch a schedule.' : 'No events yet. Add one below.';
         container.appendChild(empty);
-        document.getElementById('sync-counter').innerText = '0 records';
+        document.getElementById('sync-counter').innerText = '0 events';
         return;
     }
 
@@ -1982,24 +1995,25 @@ function renderScheduleMatrix(schedule = [], preserveCache = false) {
 
     if (filteredSchedule.length === 0) {
         const empty = document.createElement('div');
-        empty.className = 'text-[11px] text-slate-500 italic px-1 py-1';
-        empty.innerText = 'No rows match current stage scope filter.';
+        empty.className = 'text-xs text-slate-500 italic px-1 py-1';
+        empty.innerText = 'No events on your stages.';
         container.appendChild(empty);
     } else {
         filteredSchedule.forEach(item => container.appendChild(createScheduleRowElement(item)));
     }
 
     if (scheduleFilterMode === 'in_scope') {
-        document.getElementById('sync-counter').innerText = `${filteredSchedule.length}/${fullSchedule.length} in scope`;
+        document.getElementById('sync-counter').innerText = `${filteredSchedule.length}/${fullSchedule.length} events`;
     } else {
-        document.getElementById('sync-counter').innerText = `${fullSchedule.length} records`;
+        document.getElementById('sync-counter').innerText = `${fullSchedule.length} events`;
     }
 }
 
-function setScheduleStatus(message) {
-    ['plugin-sync-status', 'wp-plugin-sync-status'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.innerText = message;
+/** Tell on both tabs whether the schedule is saved. */
+function setScheduleStatus(message, tone = 'text-slate-400') {
+    document.querySelectorAll('.schedule-save-status').forEach(el => {
+        el.textContent = message;
+        el.className = `schedule-save-status text-xs ${tone}`;
     });
 }
 
@@ -2032,6 +2046,7 @@ async function writeSchedule() {
         .map(({ _row_key, ...row }) => row);
 
     scheduleHasUnsavedChanges = false;
+    setScheduleStatus('Saving…');
     try {
         await requestScheduleApi({
             method: 'POST',
@@ -2044,10 +2059,8 @@ async function writeSchedule() {
     }
 
     updateScheduleRowsAfterSave();
-    const count = `${payload.length} row${payload.length === 1 ? '' : 's'}`;
-    setScheduleStatus(currentPluginSelection
-        ? `Schedule changes saved. ${count} now active.`
-        : `Manual schedule saved. ${count} in manual mode.`);
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setScheduleStatus(`Saved ${time}`, 'text-emerald-400');
 }
 
 /** Save at once, and tell the user if it fails. Returns whether it was saved. */
@@ -2059,7 +2072,7 @@ async function saveScheduleNow() {
         const message = scheduleDataLoaded
             ? 'The schedule was not saved. Check the connection and try again.'
             : 'The schedule has not loaded, so nothing was saved. Reload the page.';
-        setScheduleStatus(message);
+        setScheduleStatus(message, 'text-rose-400');
         showToast(message, 'error');
         return false;
     }
@@ -2070,14 +2083,11 @@ function requestScheduleSaveDebounced() {
         clearTimeout(scheduleSaveDebounceTimer);
     }
 
+    setScheduleStatus('Saving…');
     scheduleSaveDebounceTimer = setTimeout(() => {
         scheduleSaveDebounceTimer = null;
-        saveScheduleFromMatrix().catch(() => setScheduleStatus('Schedule autosave failed. Use Save Schedule Changes.'));
+        saveScheduleFromMatrix().catch(() => setScheduleStatus('Not saved. Check the connection, then press Save now.', 'text-rose-400'));
     }, 700);
-}
-
-function requestWpScheduleSaveDebounced() {
-    requestScheduleSaveDebounced();
 }
 
 /** Save what is not saved yet. Returns whether the server now has everything. */
@@ -2116,7 +2126,7 @@ async function selectActiveFromRow(buttonEl) {
     const time = row.querySelector('.sch-time')?.value || '';
     const startTime = date && time ? `${date} ${time}` : '';
     if (!id && !startTime) {
-        showToast('Please set an event ID before selecting active context.', 'warning');
+        showToast('Give the event a date and time first.', 'warning');
         return;
     }
 
@@ -2137,7 +2147,7 @@ function renderPluginInputs(containerId, prefix, inputs) {
         wrap.className = 'flex items-center gap-2';
         const label = document.createElement('label');
         label.textContent = inp.label || inp.name;
-        label.className = 'text-[11px] text-slate-400 whitespace-nowrap';
+        label.className = 'text-xs text-slate-400 whitespace-nowrap';
         label.setAttribute('for', `${prefix}-input-${inp.name}`);
         const input = document.createElement('input');
         input.type = inp.type || 'text';
@@ -2156,7 +2166,7 @@ function renderPluginInputs(containerId, prefix, inputs) {
         wrap.appendChild(input);
         if (inp.help) {
             const help = document.createElement('span');
-            help.className = 'text-[10px] text-slate-500';
+            help.className = 'text-xs text-slate-500';
             help.textContent = inp.help;
             wrap.appendChild(help);
         }
@@ -2178,162 +2188,100 @@ function readPluginInputs(prefix, inputs) {
     return payload;
 }
 
-async function triggerPluginSync() {
-    const selector = document.getElementById('plugin-selector');
-    const plugin = selector.value;
-    const syncStatus = document.getElementById('plugin-sync-status');
-    const syncButton = document.getElementById('btn-plugin-sync');
+// The schedule source has the same controls on both tabs. Their ids differ only in the prefix.
+const PLUGIN_PANEL_PREFIXES = ['plugin', 'wp-plugin'];
 
-    if (!plugin) {
-        showToast('Select a schedule plugin first.', 'warning');
-        return;
-    }
+function pluginPanel(prefix = activeTab === 'webpresenter' ? 'wp-plugin' : 'plugin') {
+    const find = name => document.getElementById(`${prefix}-${name}`);
+    return {
+        prefix,
+        selector: find('selector'),
+        description: find('description'),
+        syncButton: find('sync-button'),
+        syncStatus: find('sync-status'),
+        uploadPanel: find('upload-panel'),
+        uploadButton: find('upload-button'),
+        uploadStatus: find('upload-status'),
+        fileInput: find('file-input'),
+    };
+}
 
-    const selectedPlugin = availablePlugins.find(p => p.name === plugin);
-    if (selectedPlugin?.supports_upload) {
-        syncStatus.innerText = 'This plugin uses file upload. Choose an .xlsx file and click Upload.';
-        return;
-    }
-
+/** Run an import, then show its rows. Returns the message to show. */
+async function importSchedule(path, options) {
+    let res;
     try {
-        syncButton.disabled = true;
-        syncButton.innerText = 'Syncing...';
-        syncStatus.innerText = `Running plugin: ${plugin}`;
+        res = await hdFetch(path, { method: 'POST', ...options });
+    } catch (_) {
+        throw new Error('The server cannot be reached.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `The server answered ${res.status}.`);
+    if (data.status !== 'success') return data.message || 'No events were found. The schedule was not changed.';
 
-        const runUrl = hdApiUrl(`/api/plugins/run/${encodeURIComponent(plugin)}`);
-        const selectedPlugin = availablePlugins.find(p => p.name === plugin);
-        const payload = readPluginInputs('plugin', selectedPlugin?.inputs || []);
-        const res = await fetch(runUrl, {
-            method: 'POST',
+    await reloadSchedule();
+    renderActiveScheduleMatrix();
+    return `${data.items_synced ?? scheduleDataCache.length} events were imported.`;
+}
+
+async function triggerPluginSync() {
+    const panel = pluginPanel();
+    const plugin = availablePlugins.find(p => p.name === panel.selector.value);
+    if (!plugin) return;
+    panel.syncButton.disabled = true;
+    panel.syncStatus.innerText = 'Fetching the schedule…';
+    try {
+        panel.syncStatus.innerText = await importSchedule(`/api/plugins/run/${encodeURIComponent(plugin.name)}`, {
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(readPluginInputs(panel.prefix, plugin.inputs || [])),
         });
-        const data = await res.json();
-        if (!res.ok) {
-            showToast(data.detail || 'Plugin sync failed.', 'error');
-            syncStatus.innerText = `Sync failed: ${data.detail || 'Unknown plugin error'}`;
-            return;
-        }
-
-        // Surface the plugin's real outcome (e.g. "zero assets") rather than
-        // masking it with a stale schedule count.
-        if (data.status !== 'success') {
-            syncStatus.innerText = data.message || 'Sync returned no data';
-            showToast(data.message || 'Sync returned no data', 'warning');
-            return;
-        }
-
-        const scheduleRes = await hdFetch('/api/schedule');
-        const schedule = await scheduleRes.json();
-        renderScheduleMatrix(schedule);
-
-        const count = data.items_synced != null ? data.items_synced
-                    : (Array.isArray(schedule) ? schedule.length : 0);
-        syncStatus.innerText = `Last sync: ${count} rows loaded from ${plugin}`;
-    } catch (e) {
-        showToast('Plugin sync request failed.', 'error');
-        syncStatus.innerText = 'Sync failed: Could not reach server plugin endpoint.';
+    } catch (error) {
+        panel.syncStatus.innerText = `The schedule was not fetched. ${error.message}`;
+        showToast(panel.syncStatus.innerText, 'error');
     } finally {
-        syncButton.disabled = false;
-        syncButton.innerHTML = '<span class="icon icon-refresh" aria-hidden="true"></span> Fetch &amp; Sync Schedule';
+        panel.syncButton.disabled = false;
     }
 }
 
 async function uploadScheduleFile() {
-    const selector = document.getElementById('plugin-selector');
-    const plugin = selector.value;
-    const fileInput = document.getElementById('plugin-file-input');
-    const uploadStatus = document.getElementById('plugin-upload-status');
-    const uploadButton = document.getElementById('btn-plugin-upload');
-
-    if (!plugin) {
-        showToast('Select a plugin first.', 'warning');
-        return;
-    }
-
-    const file = fileInput.files && fileInput.files[0];
+    const panel = pluginPanel();
+    const file = panel.fileInput.files[0];
     if (!file) {
-        showToast('Choose an .xlsx file first.', 'warning');
+        showToast('Choose a file first.', 'warning');
         return;
     }
-
-    const formData = new FormData();
-    formData.append('file', file);
-
+    const body = new FormData();
+    body.append('file', file);
+    panel.uploadButton.disabled = true;
+    panel.uploadStatus.innerText = `Uploading ${file.name}…`;
     try {
-        uploadButton.disabled = true;
-        uploadButton.innerText = 'Uploading...';
-        uploadStatus.innerText = `Uploading ${file.name}...`;
-
-        const uploadUrl = hdApiUrl(`/api/plugins/upload/${encodeURIComponent(plugin)}`);
-        const res = await fetch(uploadUrl, {
-            method: 'POST',
-            body: formData,
-        });
-        const data = await res.json();
-
-        if (!res.ok) {
-            uploadStatus.innerText = `Upload failed: ${data.detail || 'Unknown error'}`;
-            return;
-        }
-        if (data.status !== 'success') {
-            uploadStatus.innerText = data.message || 'The file had no events. The schedule was not changed.';
-            return;
-        }
-
-        const scheduleRes = await hdFetch('/api/schedule');
-        const schedule = await scheduleRes.json();
-        renderScheduleMatrix(schedule);
-        uploadStatus.innerText = `Upload complete. ${Array.isArray(schedule) ? schedule.length : 0} rows loaded.`;
-    } catch (e) {
-        uploadStatus.innerText = 'Upload failed: Could not reach server.';
+        const path = `/api/plugins/upload/${encodeURIComponent(panel.selector.value)}`;
+        panel.uploadStatus.innerText = await importSchedule(path, { body });
+    } catch (error) {
+        panel.uploadStatus.innerText = `The file was not imported. ${error.message}`;
+        showToast(panel.uploadStatus.innerText, 'error');
     } finally {
-        uploadButton.disabled = false;
-        uploadButton.innerText = 'Upload';
+        panel.uploadButton.disabled = false;
     }
 }
 
+/** Show the controls of the chosen schedule source on both tabs. */
 function updatePluginDetails() {
-    const selector = document.getElementById('plugin-selector');
-    const descriptionEl = document.getElementById('plugin-description');
-    const syncStatus = document.getElementById('plugin-sync-status');
-    const syncButton = document.getElementById('btn-plugin-sync');
-    const uploadPanel = document.getElementById('plugin-upload-panel');
-    const uploadStatus = document.getElementById('plugin-upload-status');
-    const fileInput = document.getElementById('plugin-file-input');
-
-    const selectedName = selector.value;
-    if (!selectedName) {
-        descriptionEl.innerText = 'Manual mode active. Add and save schedule rows directly below.';
-        syncButton.disabled = true;
-        syncButton.innerText = 'Manual Mode';
-        syncButton.classList.add('opacity-50', 'cursor-not-allowed');
-        syncStatus.innerText = 'Manual mode active. The rows below are kept.';
-        uploadPanel.classList.add('hidden');
-        if (fileInput) fileInput.value = '';
-        uploadStatus.innerText = 'No file uploaded yet.';
-        renderPluginInputs('plugin-inputs', 'plugin', []);
-        return;
-    }
-
-    const selectedPlugin = availablePlugins.find(p => p.name === selectedName);
-    descriptionEl.innerText = selectedPlugin?.description || 'No plugin description available.';
-    syncButton.disabled = selectedPlugin?.enabled === false;
-    syncButton.classList.remove('opacity-50', 'cursor-not-allowed');
-    syncButton.innerHTML = '<span class="icon icon-refresh" aria-hidden="true"></span> Fetch &amp; Sync Schedule';
-    renderPluginInputs('plugin-inputs', 'plugin', selectedPlugin?.inputs || []);
-    const supportsUpload = !!selectedPlugin?.supports_upload;
-    uploadPanel.classList.toggle('hidden', !supportsUpload);
-    if (supportsUpload) {
-        syncButton.disabled = true;
-        syncButton.innerText = 'Use Upload Below';
-        syncButton.classList.add('opacity-50', 'cursor-not-allowed');
-        syncStatus.innerText = 'Upload an .xlsx file below to import and sync schedule.';
-    }
-    if (!supportsUpload) {
-        if (fileInput) fileInput.value = '';
-        uploadStatus.innerText = 'No file uploaded yet.';
-    }
+    const plugin = availablePlugins.find(p => p.name === currentPluginSelection);
+    const uploads = !!plugin?.supports_upload;
+    PLUGIN_PANEL_PREFIXES.forEach(prefix => {
+        const panel = pluginPanel(prefix);
+        panel.selector.value = plugin ? plugin.name : '';
+        panel.description.innerText = plugin
+            ? plugin.description || 'This source has no description.'
+            : 'Add and edit the events below. Changes are saved automatically.';
+        renderPluginInputs(`${prefix}-inputs`, prefix, plugin?.inputs || []);
+        panel.syncButton.classList.toggle('hidden', !plugin || uploads);
+        panel.syncStatus.classList.toggle('hidden', !plugin || uploads);
+        panel.syncStatus.innerText = '';
+        panel.uploadPanel.classList.toggle('hidden', !uploads);
+        panel.fileInput.value = '';
+        panel.uploadStatus.innerText = '';
+    });
 }
 
 // --- HyperDeck Transport Controls ---
@@ -2352,7 +2300,7 @@ async function sendDeckCommand(host, command) {
             updateDashboardMetrics();
         }
     } catch (e) {
-        showToast(`Could not reach backend API for ${host}.`, 'error');
+        showToast(`The server cannot be reached.`, 'error');
     }
 }
 
@@ -2361,7 +2309,11 @@ async function sendDeckCommand(host, command) {
  * @param {'record'|'stop'} command
  */
 async function sendCommandToAll(command) {
-    const label = command === 'record' ? 'Record All' : 'Stop All';
+    const label = command === 'record' ? 'Record all' : 'Stop all';
+    const confirmed = command === 'record'
+        ? await askUser('Start recording on all decks?', { confirmLabel: 'Record all' })
+        : await askUser('Stop all decks? Recordings in progress end.', { confirmLabel: 'Stop all', danger: true });
+    if (!confirmed) return;
     const btnId = command === 'record' ? 'btn-record-all' : 'btn-stop-all';
     const btn = document.getElementById(btnId);
     if (btn) {
@@ -2383,11 +2335,11 @@ async function sendCommandToAll(command) {
             showToast(`${label}: command failed on ${failed.length} deck(s): ${names}`, 'error');
         }
     } catch (e) {
-        showToast(`${label}: could not reach server.`, 'error');
+        showToast(`${label}: the server cannot be reached.`, 'error');
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = command === 'record' ? '<span class="icon icon-record" aria-hidden="true"></span> Record All' : '<span class="icon icon-stop" aria-hidden="true"></span> Stop All';
+            btn.innerHTML = command === 'record' ? '<span class="icon icon-record" aria-hidden="true"></span> Record all' : '<span class="icon icon-stop" aria-hidden="true"></span> Stop all';
         }
     }
 }
@@ -2657,7 +2609,7 @@ async function applyDeckSettingsToSelectedTargets() {
     const settings = filterDeckSettingsByScope(collectDeckSettingsValues());
 
     if (targets.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one target deck first.';
+        if (statusEl) statusEl.innerText = 'Select at least one deck first.';
         return;
     }
     if (Object.keys(settings).length === 0) {
@@ -2683,7 +2635,7 @@ async function applyDeckSettingsToSelectedTargets() {
         const successCount = Number(data.success_count || 0);
         if (statusEl) statusEl.innerText = `Applied to ${successCount}/${targets.length} deck(s).`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Apply failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Apply failed: The server cannot be reached.';
     }
 }
 
@@ -2700,7 +2652,7 @@ async function saveDeckSettingsGroup() {
         return;
     }
     if (targets.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one target deck for the group.';
+        if (statusEl) statusEl.innerText = 'Select at least one deck for the group.';
         return;
     }
     if (Object.keys(settings).length === 0) {
@@ -2708,7 +2660,7 @@ async function saveDeckSettingsGroup() {
         return;
     }
     if (field_keys.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one field in Field Scope.';
+        if (statusEl) statusEl.innerText = 'Choose at least one setting to include.';
         return;
     }
 
@@ -2727,7 +2679,7 @@ async function saveDeckSettingsGroup() {
         onDeckSettingsGroupSelected();
         if (statusEl) statusEl.innerText = `Saved settings group '${name}'.`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Save group failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Save group failed: The server cannot be reached.';
     }
 }
 
@@ -2750,7 +2702,7 @@ async function applyDeckSettingsGroup() {
         const successCount = results.filter((r) => r && r.success).length;
         if (statusEl) statusEl.innerText = `Applied group '${name}' to ${successCount}/${results.length} deck(s).`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Apply group failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Apply group failed: The server cannot be reached.';
     }
 }
 
@@ -2762,7 +2714,7 @@ async function deleteDeckSettingsGroup() {
         if (statusEl) statusEl.innerText = 'Select a group to delete.';
         return;
     }
-    if (!window.confirm(`Delete settings group '${name}'?`)) return;
+    if (!await askUser(`Delete the settings group "${name}"?`, { confirmLabel: 'Delete', danger: true })) return;
 
     try {
         const { ok, data } = await _deleteSettingsGroup(name);
@@ -2774,7 +2726,7 @@ async function deleteDeckSettingsGroup() {
         renderDeckSettingsScopeToggles();
         if (statusEl) statusEl.innerText = `Deleted group '${name}'.`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Delete group failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Delete group failed: The server cannot be reached.';
     }
 }
 
@@ -2848,40 +2800,40 @@ function renderSettingsGroupsFieldEditor(settings = {}, optionSuggestions = {}, 
     if (!container) return;
 
     const fieldDefs = [
-        { id: 'sg-file-format', key: 'file format', label: 'File Format', type: 'text', placeholder: 'H.264High' },
-        { id: 'sg-video-input', key: 'video input', label: 'Video Input', type: 'text', placeholder: 'SDI' },
-        { id: 'sg-audio-input', key: 'audio input', label: 'Audio Input', type: 'text', placeholder: 'embedded' },
-        { id: 'sg-audio-codec', key: 'audio codec', label: 'Audio Codec', type: 'text', placeholder: 'AAC' },
-        { id: 'sg-default-standard', key: 'default standard', label: 'Default Standard', type: 'text', placeholder: '1080p50' },
-        { id: 'sg-audio-input-channels', key: 'audio input channels', label: 'Audio Channels', type: 'text', placeholder: '2' },
-        { id: 'sg-timecode-input', key: 'timecode input', label: 'Timecode Input', type: 'text', placeholder: 'preset' },
-        { id: 'sg-timecode-output', key: 'timecode output', label: 'Timecode Output', type: 'text', placeholder: 'embedded' },
-        { id: 'sg-timecode-preset', key: 'timecode preset', label: 'Timecode Preset', type: 'text', placeholder: '00:00:00:00' },
+        { id: 'sg-file-format', key: 'file format', label: 'File format', type: 'text', placeholder: 'H.264High' },
+        { id: 'sg-video-input', key: 'video input', label: 'Video input', type: 'text', placeholder: 'SDI' },
+        { id: 'sg-audio-input', key: 'audio input', label: 'Audio input', type: 'text', placeholder: 'embedded' },
+        { id: 'sg-audio-codec', key: 'audio codec', label: 'Audio codec', type: 'text', placeholder: 'AAC' },
+        { id: 'sg-default-standard', key: 'default standard', label: 'Default standard', type: 'text', placeholder: '1080p50' },
+        { id: 'sg-audio-input-channels', key: 'audio input channels', label: 'Audio channels', type: 'text', placeholder: '2' },
+        { id: 'sg-timecode-input', key: 'timecode input', label: 'Timecode input', type: 'text', placeholder: 'preset' },
+        { id: 'sg-timecode-output', key: 'timecode output', label: 'Timecode output', type: 'text', placeholder: 'embedded' },
+        { id: 'sg-timecode-preset', key: 'timecode preset', label: 'Timecode preset', type: 'text', placeholder: '00:00:00:00' },
         {
             id: 'sg-audio-meters',
             key: 'audio meters',
-            label: 'Audio Meters',
+            label: 'Audio meters',
             type: 'text',
             placeholder: 'VU (-18dBFS)',
             suggestions: ['VU (-18dBFS)', 'VU (-20dBFS)', 'PPM (-18dBFS)', 'PPM (-20dBFS)'],
         },
         { id: 'sg-reel', key: 'reel', label: 'Reel', type: 'text', placeholder: '1' },
         { id: 'sg-scene-id', key: 'scene id', label: 'Scene ID', type: 'text', placeholder: '12A' },
-        { id: 'sg-shot-type', key: 'shot type', label: 'Shot Type', type: 'text', placeholder: 'WS' },
+        { id: 'sg-shot-type', key: 'shot type', label: 'Shot type', type: 'text', placeholder: 'WS' },
         { id: 'sg-take', key: 'take', label: 'Take', type: 'text', placeholder: '1' },
-        { id: 'sg-take-scenario', key: 'take scenario', label: 'Take Scenario', type: 'text', placeholder: 'PU' },
-        { id: 'sg-take-auto-inc', key: 'take auto inc', label: 'Take Auto Inc', type: 'text', placeholder: 'true' },
-        { id: 'sg-good-take', key: 'good take', label: 'Good Take', type: 'text', placeholder: 'false' },
+        { id: 'sg-take-scenario', key: 'take scenario', label: 'Take scenario', type: 'text', placeholder: 'PU' },
+        { id: 'sg-take-auto-inc', key: 'take auto inc', label: 'Take auto inc', type: 'text', placeholder: 'true' },
+        { id: 'sg-good-take', key: 'good take', label: 'Good take', type: 'text', placeholder: 'false' },
         { id: 'sg-environment', key: 'environment', label: 'Environment', type: 'text', placeholder: 'interior' },
         { id: 'sg-day-night', key: 'day night', label: 'Day/Night', type: 'text', placeholder: 'day' },
-        { id: 'sg-project-name', key: 'project name', label: 'Project Name', type: 'text', placeholder: 'Production Name' },
+        { id: 'sg-project-name', key: 'project name', label: 'Project name', type: 'text', placeholder: 'Production Name' },
         { id: 'sg-camera', key: 'camera', label: 'Camera', type: 'text', placeholder: 'A' },
         { id: 'sg-director', key: 'director', label: 'Director', type: 'text', placeholder: 'Director Name' },
-        { id: 'sg-camera-operator', key: 'camera operator', label: 'Camera Operator', type: 'text', placeholder: 'Operator Name' },
+        { id: 'sg-camera-operator', key: 'camera operator', label: 'Camera operator', type: 'text', placeholder: 'Operator Name' },
     ];
 
     container.innerHTML = `
-        ${sourceLabel ? `<div class="mb-2 text-[10px] text-slate-500">Suggestions from ${escHtml(sourceLabel)}</div>` : ''}
+        ${sourceLabel ? `<div class="mb-2 text-xs text-slate-500">Suggestions from ${escHtml(sourceLabel)}</div>` : ''}
         <div class="grid grid-cols-2 gap-2">${fieldDefs.map((field) => {
         const dynamicSuggestions = Array.isArray(optionSuggestions[field.key]) ? optionSuggestions[field.key] : [];
         const mergedSuggestions = [...new Set([...(field.suggestions || []), ...dynamicSuggestions].map((value) => String(value || '').trim()).filter(Boolean))];
@@ -2891,9 +2843,9 @@ function renderSettingsGroupsFieldEditor(settings = {}, optionSuggestions = {}, 
             ? `<datalist id="${datalistId}">${mergedSuggestions.map((option) => `<option value="${escHtml(option)}"></option>`).join('')}</datalist>`
             : '';
         return `
-        <label class="text-[10px] text-slate-400 space-y-1">
+        <label class="text-xs text-slate-400 space-y-1">
             <span class="block">${escHtml(field.label)}</span>
-            <input id="${field.id}" type="${field.type}"${listAttr} value="${escHtml(String(settings[field.key] || ''))}" placeholder="${escHtml(field.placeholder)}" class="block w-full rounded border border-slate-800 bg-slate-900 text-[11px] px-2 py-1.5 text-slate-200 focus:outline-none">
+            <input id="${field.id}" type="${field.type}"${listAttr} value="${escHtml(String(settings[field.key] || ''))}" placeholder="${escHtml(field.placeholder)}" class="block w-full rounded border border-slate-800 bg-slate-900 text-xs px-2 py-1.5 text-slate-200 focus:outline-none">
             ${datalistHtml}
         </label>
     `;
@@ -2985,7 +2937,7 @@ function onSettingsGroupsGroupSelected() {
     renderSettingsGroupsScopeFields(Array.isArray(group.field_keys) ? group.field_keys : []);
     void refreshSettingsGroupsOptionSuggestions(group.settings || {});
 
-    if (statusEl) statusEl.innerText = `Loaded group '${name}' with ${Array.isArray(group.targets) ? group.targets.length : 0} target(s).`;
+    if (statusEl) statusEl.innerText = `Loaded group '${name}' with ${Array.isArray(group.targets) ? group.targets.length : 0} deck(s).`;
 }
 
 async function openSettingsGroupsModal() {
@@ -3020,12 +2972,6 @@ function closeSettingsGroupsModal() {
     settingsGroupsLastFocusedElement = null;
 }
 
-function handleSettingsGroupsBackdropClick(event) {
-    const modal = document.getElementById('settings-groups-modal');
-    if (!modal) return;
-    if (event.target === modal) closeSettingsGroupsModal();
-}
-
 async function saveSettingsGroupsGroup() {
     const statusEl = document.getElementById('settings-groups-status');
     const name = String(document.getElementById('sg-group-name')?.value || '').trim();
@@ -3037,18 +2983,18 @@ async function saveSettingsGroupsGroup() {
         return;
     }
     if (targets.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one target deck.';
+        if (statusEl) statusEl.innerText = 'Select at least one deck.';
         return;
     }
     if (scopeKeys.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one field in Field Scope.';
+        if (statusEl) statusEl.innerText = 'Choose at least one setting to include.';
         return;
     }
 
     const settingsDraft = collectSettingsGroupsFieldSettings();
     const scopedSettings = filterSettingsGroupsDraftByScope(settingsDraft);
     if (Object.keys(scopedSettings).length === 0) {
-        if (statusEl) statusEl.innerText = 'No settings remain after Field Scope filtering.';
+        if (statusEl) statusEl.innerText = 'Enter a value for at least one of the chosen settings.';
         return;
     }
 
@@ -3064,7 +3010,7 @@ async function saveSettingsGroupsGroup() {
         onSettingsGroupsGroupSelected();
         if (statusEl) statusEl.innerText = `Saved group '${name}'.`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Save failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Save failed: The server cannot be reached.';
     }
 }
 
@@ -3085,7 +3031,7 @@ async function applySettingsGroupsGroup() {
         const successCount = results.filter((r) => r && r.success).length;
         if (statusEl) statusEl.innerText = `Applied '${name}' to ${successCount}/${results.length} deck(s).`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Apply failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Apply failed: The server cannot be reached.';
     }
 }
 
@@ -3097,7 +3043,7 @@ async function deleteSettingsGroupsGroup() {
         if (statusEl) statusEl.innerText = 'Select a group to delete.';
         return;
     }
-    if (!window.confirm(`Delete settings group '${name}'?`)) return;
+    if (!await askUser(`Delete the settings group "${name}"?`, { confirmLabel: 'Delete', danger: true })) return;
 
     try {
         const { ok, data } = await _deleteSettingsGroup(name);
@@ -3113,7 +3059,7 @@ async function deleteSettingsGroupsGroup() {
         renderSettingsGroupsFieldEditor({});
         if (statusEl) statusEl.innerText = `Deleted group '${name}'.`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Delete failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Delete failed: The server cannot be reached.';
     }
 }
 
@@ -3121,14 +3067,14 @@ async function applySettingsGroupsDraftToSelected() {
     const statusEl = document.getElementById('settings-groups-status');
     const targets = selectedSettingsGroupsTargets();
     if (targets.length === 0) {
-        if (statusEl) statusEl.innerText = 'Select at least one target deck.';
+        if (statusEl) statusEl.innerText = 'Select at least one deck.';
         return;
     }
 
     const settingsDraft = collectSettingsGroupsFieldSettings();
     const scopedSettings = filterSettingsGroupsDraftByScope(settingsDraft);
     if (Object.keys(scopedSettings).length === 0) {
-        if (statusEl) statusEl.innerText = 'No settings remain after Field Scope filtering.';
+        if (statusEl) statusEl.innerText = 'Enter a value for at least one of the chosen settings.';
         return;
     }
 
@@ -3145,9 +3091,9 @@ async function applySettingsGroupsDraftToSelected() {
             return;
         }
         const successCount = Number(data.success_count || 0);
-        if (statusEl) statusEl.innerText = `Applied draft settings to ${successCount}/${targets.length} deck(s).`;
+        if (statusEl) statusEl.innerText = `Sent to ${successCount}/${targets.length} deck(s).`;
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Apply failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Apply failed: The server cannot be reached.';
     }
 }
 
@@ -3245,12 +3191,6 @@ function closeDeckFormatConfirmDialog() {
     if (modal) modal.classList.add('hidden');
 }
 
-function handleDeckFormatConfirmBackdropClick(event) {
-    const modal = document.getElementById('deck-format-confirm-modal');
-    if (!modal) return;
-    if (event.target === modal) closeDeckFormatConfirmDialog();
-}
-
 async function confirmDeckFormatAction() {
     if (!pendingDeckFormatRequest) return;
 
@@ -3307,13 +3247,13 @@ async function confirmDeckFormatAction() {
             statusEl.innerText = `Format completed for slot ${slotId} (${filesystem}).${responseSuffix}`;
         }
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Format failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Format failed: The server cannot be reached.';
     } finally {
         stopProgress();
         setDeckFormatControlsDisabled(false);
         if (btn) {
             btn.disabled = false;
-            btn.innerText = 'Format Card';
+            btn.innerText = 'Format card';
         }
         if (confirmBtn) confirmBtn.disabled = false;
     }
@@ -3358,7 +3298,7 @@ async function loadDeckRecordingsList() {
     const slotId = (slotEl.value || '1').trim() || '1';
     loadBtn.disabled = true;
     loadBtn.innerText = 'Loading…';
-    listEl.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">Loading recordings…</div>';
+    listEl.innerHTML = '<div class="text-xs text-slate-500 px-2 py-2">Loading recordings…</div>';
     statusEl.innerText = '';
 
     try {
@@ -3368,13 +3308,13 @@ async function loadDeckRecordingsList() {
 
         if (!res.ok) {
             statusEl.innerText = `Could not load recordings: ${data.detail || 'Unknown error'}`;
-            listEl.innerHTML = '<div class="text-[11px] text-rose-400 px-2 py-2">Failed to load recordings.</div>';
+            listEl.innerHTML = '<div class="text-xs text-rose-400 px-2 py-2">Failed to load recordings.</div>';
             return;
         }
 
         const recordings = Array.isArray(data.recordings) ? data.recordings : [];
         if (recordings.length === 0) {
-            listEl.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">No recordings found in this slot.</div>';
+            listEl.innerHTML = '<div class="text-xs text-slate-500 px-2 py-2">No recordings found in this slot.</div>';
             statusEl.innerText = 'No transferable recordings found.';
             return;
         }
@@ -3382,7 +3322,7 @@ async function loadDeckRecordingsList() {
         listEl.innerHTML = '';
         recordings.forEach((item) => {
             const row = document.createElement('div');
-            row.className = 'grid grid-cols-14 gap-2 items-center px-2 py-2 border-b border-slate-800 last:border-b-0 text-[11px]';
+            row.className = 'grid grid-cols-14 gap-2 items-center px-2 py-2 border-b border-slate-800 last:border-b-0 text-xs';
 
             const name = String(item.name || '');
             const size = formatBytes(item.size || 0);
@@ -3402,11 +3342,11 @@ async function loadDeckRecordingsList() {
             const statusEl = document.createElement('div');
             statusEl.className = 'col-span-3 flex items-center gap-1.5';
             if (transferStatus === 'completed') {
-                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-[10px] text-emerald-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>Transferred</span>';
+                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-emerald-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>Transferred</span>';
             } else if (transferStatus === 'in_progress') {
-                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-[10px] text-amber-400"><span class="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse"></span>Transferring</span>';
+                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-amber-400"><span class="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse"></span>Transferring</span>';
             } else if (transferStatus === 'failed') {
-                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-[10px] text-rose-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>Failed</span>';
+                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-rose-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>Failed</span>';
             }
 
             const btnWrap = document.createElement('div');
@@ -3416,22 +3356,22 @@ async function loadDeckRecordingsList() {
 
             const pickBtn = document.createElement('button');
             pickBtn.type = 'button';
-            pickBtn.className = 'text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer mr-1';
+            pickBtn.className = 'text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer mr-1';
             pickBtn.textContent = 'Use';
             pickBtn.addEventListener('click', () => selectClipForPlayback(name, clipId));
 
             const btn = document.createElement('button');
             btn.type = 'button';
             if (transferStatus === 'completed') {
-                btn.className = 'text-[10px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
+                btn.className = 'text-xs bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
                 btn.textContent = 'Done';
                 btn.disabled = true;
             } else if (transferStatus === 'in_progress') {
-                btn.className = 'text-[10px] bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
+                btn.className = 'text-xs bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
                 btn.textContent = 'Active';
                 btn.disabled = true;
             } else {
-                btn.className = 'text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer';
+                btn.className = 'text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer';
                 btn.textContent = 'Transfer';
                 btn.addEventListener('click', () => transferDeckRecording(name));
             }
@@ -3452,7 +3392,7 @@ async function loadDeckRecordingsList() {
         if (inProgressCount > 0) statusParts.push(`${inProgressCount} active`);
         statusEl.innerText = statusParts.join(' · ');
     } catch (_) {
-        listEl.innerHTML = '<div class="text-[11px] text-rose-400 px-2 py-2">Could not reach backend API.</div>';
+        listEl.innerHTML = '<div class="text-xs text-rose-400 px-2 py-2">The server cannot be reached.</div>';
         statusEl.innerText = 'Failed to load recordings.';
     } finally {
         loadBtn.disabled = false;
@@ -3499,7 +3439,7 @@ async function transferDeckRecording(remoteFilename) {
         if (statusEl) statusEl.innerText = `Transfer started/completed: ${data.local_filename || remoteFilename}`;
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Transfer failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Transfer failed: The server cannot be reached.';
     }
 }
 
@@ -3575,11 +3515,10 @@ async function loadDeckClipOptions() {
         }
 
         if (playbackStatusEl) {
-            const source = String(data.source || 'hyperdeck');
-            playbackStatusEl.innerText = `${currentDeckClipMap.length} clip(s) loaded (${source}).`;
+            playbackStatusEl.innerText = `${currentDeckClipMap.length} clips on the deck.`;
         }
     } catch (_) {
-        if (playbackStatusEl) playbackStatusEl.innerText = 'Could not reach backend API for clip list.';
+        if (playbackStatusEl) playbackStatusEl.innerText = 'The server cannot be reached.';
     }
 }
 
@@ -3647,7 +3586,7 @@ async function uploadDeckPlaybackFile() {
         if (statusEl) statusEl.innerText = `Uploaded ${data.filename || file.name} (${formatBytes(data.size || file.size)}).`;
         await loadDeckRecordingsList();
     } catch (err) {
-        const message = (err && err.message) ? err.message : 'Could not reach backend API.';
+        const message = (err && err.message) ? err.message : 'The server cannot be reached.';
         if (statusEl) statusEl.innerText = `Upload failed: ${message}`;
     } finally {
         if (btn) {
@@ -3682,7 +3621,7 @@ async function cueDeckPlayback() {
         if (statusEl) statusEl.innerText = `Cued clip ${clipId}.`;
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Cue failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Cue failed: The server cannot be reached.';
     }
 }
 
@@ -3707,7 +3646,7 @@ async function playDeckNow() {
         if (statusEl) statusEl.innerText = 'Playback started.';
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Play failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Play failed: The server cannot be reached.';
     }
 }
 
@@ -3722,7 +3661,7 @@ async function playDeckNowFromCard(host) {
         }
         updateDashboardMetrics();
     } catch (_) {
-        showToast(`Play failed on ${host}: Could not reach backend API.`, 'error');
+        showToast(`Play failed on ${host}: The server cannot be reached.`, 'error');
     }
 }
 
@@ -3755,7 +3694,7 @@ async function scheduleDeckPlayback() {
         if (statusEl) statusEl.innerText = `Scheduled playback at ${new Date(playAtIso).toLocaleString()}.`;
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Schedule failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Schedule failed: The server cannot be reached.';
     }
 }
 
@@ -3773,7 +3712,7 @@ async function cancelDeckPlaybackSchedule() {
         if (statusEl) statusEl.innerText = 'Scheduled playback cancelled.';
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Cancel failed: Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'Cancel failed: The server cannot be reached.';
     }
 }
 
@@ -3825,7 +3764,7 @@ async function openDeckRecordings(host, name) {
     if (!modal || !hostLabel || !listEl || !statusEl) return;
 
     hostLabel.innerText = `${name} — ${host}`;
-    listEl.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">Loading recordings…</div>';
+    listEl.innerHTML = '<div class="text-xs text-slate-500 px-2 py-2">Loading recordings…</div>';
     statusEl.innerText = '';
     if (uploadStatusEl) uploadStatusEl.innerText = '';
     if (playbackStatusEl) playbackStatusEl.innerText = '';
@@ -3858,12 +3797,6 @@ function isDeckRecordingsOpen() {
     return !!modal && !modal.classList.contains('hidden');
 }
 
-function handleDeckRecordingsBackdropClick(event) {
-    const modal = document.getElementById('deck-recordings-modal');
-    if (!modal) return;
-    if (event.target === modal) closeDeckRecordings();
-}
-
 async function openDeckSettings(host, name) {
     activeDeckSettingsHost = host;
     deckSettingsLastFocusedElement = document.activeElement;
@@ -3885,11 +3818,11 @@ async function openDeckSettings(host, name) {
     errorEl.classList.add('hidden');
     saveBtn.classList.add('hidden');
     if (statusEl) statusEl.innerText = '';
-    if (sourceEl) sourceEl.innerText = 'Options source: —';
-    if (debugEl) debugEl.innerText = 'No diagnostics loaded.';
+    if (sourceEl) sourceEl.innerText = '';
+    if (debugEl) debugEl.innerText = 'Shows the raw answers from the deck.';
     if (debugBtn) {
         debugBtn.disabled = false;
-        debugBtn.innerText = 'Load Debug';
+        debugBtn.innerText = 'Show device answers';
     }
     const formatStatusEl = document.getElementById('deck-format-status');
     if (formatStatusEl) formatStatusEl.innerText = '';
@@ -3937,7 +3870,7 @@ async function openDeckSettings(host, name) {
         loadingEl.classList.add('hidden');
 
         if (!res.ok) {
-            errorEl.innerText = data.detail || 'Failed to load configuration.';
+            errorEl.innerText = data.detail || 'The current settings could not be loadeduration.';
             errorEl.classList.remove('hidden');
             return;
         }
@@ -3945,18 +3878,10 @@ async function openDeckSettings(host, name) {
         const settings = data.settings || {};
         applyDeckSettingOptions(data.options || {});
         if (sourceEl) {
-            const optionsSource = data.options_source === 'device'
-                ? 'device-reported'
-                : (data.options_source === 'model_profile_preferred'
-                    ? 'model capability profile (preferred)'
-                : (data.options_source === 'device+model'
-                    ? 'device + model profile fallback'
-                    : (data.options_source === 'device_partial'
-                        ? 'device-reported (partial enumeration)'
-                        : (data.options_source === 'model_profile'
-                            ? 'model profile fallback'
-                            : 'current-values-only (no option list returned by device)'))));
-            sourceEl.innerText = `Options source: ${optionsSource} · Current values: device-reported`;
+            const reportedByDeck = ['device', 'device_partial'].includes(data.options_source);
+            sourceEl.innerText = reportedByDeck
+                ? 'The deck reported which choices it has.'
+                : 'The deck did not list all its choices, so some of these may not work on this model.';
         }
         _renderCurrentSettingsPanel(settings);
 
@@ -4010,7 +3935,7 @@ async function openDeckSettings(host, name) {
         await loadDeckFormatSlotOptions(host);
     } catch (e) {
         loadingEl.classList.add('hidden');
-        errorEl.innerText = `Could not reach backend API for ${host}.`;
+        errorEl.innerText = `The server cannot be reached.`;
         errorEl.classList.remove('hidden');
     }
 }
@@ -4023,7 +3948,7 @@ async function loadDeckSettingsDebug() {
 
     debugBtn.disabled = true;
     debugBtn.innerText = 'Loading…';
-    debugEl.innerText = 'Loading diagnostics from device probes...';
+    debugEl.innerText = 'Asking the deck…';
 
     try {
         const res = await hdFetch(`/api/control/${encodeURIComponent(activeDeckSettingsHost)}/configuration?debug=true`);
@@ -4031,13 +3956,13 @@ async function loadDeckSettingsDebug() {
         try { data = await res.json(); } catch (_) { data = {}; }
 
         if (!res.ok) {
-            debugEl.innerText = `Debug fetch failed: ${data.detail || 'Unknown error'}`;
+            debugEl.innerText = `The deck did not answer. ${data.detail || 'Unknown error'}`;
             return;
         }
 
         const probes = Array.isArray(data.probes) ? data.probes : [];
         if (probes.length === 0) {
-            debugEl.innerText = 'No probe output returned.';
+            debugEl.innerText = 'The deck gave no answers.';
             return;
         }
 
@@ -4051,10 +3976,10 @@ async function loadDeckSettingsDebug() {
         });
         debugEl.innerText = blocks.join('\n\n');
     } catch (e) {
-        debugEl.innerText = 'Debug fetch failed: Could not reach backend API.';
+        debugEl.innerText = 'The deck did not answer. The server cannot be reached.';
     } finally {
         debugBtn.disabled = false;
-        debugBtn.innerText = 'Reload Debug';
+        debugBtn.innerText = 'Show device answers';
     }
 }
 
@@ -4073,71 +3998,51 @@ function isDeckSettingsOpen() {
     return !!modal && !modal.classList.contains('hidden');
 }
 
-function handleDeckSettingsBackdropClick(event) {
-    const modal = document.getElementById('deck-settings-modal');
-    if (!modal) return;
-    if (event.target === modal) closeDeckSettings();
+/** The dialogs in index.html and how each one closes. One that can open on top of another comes first. */
+const DIALOG_CLOSERS = {
+    'deck-format-confirm-modal': closeDeckFormatConfirmDialog,
+    'folder-modal': closeFolderBrowser,
+    'storage-dest-modal': closeStorageDestModal,
+    'wp-settings-modal': closeWpSettings,
+    'wp-presenter-modal': closeWpPresenterModal,
+    'wp-ap-modal': wpCloseApModal,
+    'password-modal': closePasswordModal,
+    'guide-modal': closeGuideModal,
+    'settings-groups-modal': closeSettingsGroupsModal,
+    'deck-recordings-modal': closeDeckRecordings,
+    'deck-settings-modal': closeDeckSettings,
+};
+
+function openDialogId() {
+    return Object.keys(DIALOG_CLOSERS).find(id => !document.getElementById(id).classList.contains('hidden'));
 }
 
-function handleDeckSettingsEscape(event) {
-    if (event.key !== 'Escape') return;
-    const formatConfirmModal = document.getElementById('deck-format-confirm-modal');
-    if (formatConfirmModal && !formatConfirmModal.classList.contains('hidden')) {
-        closeDeckFormatConfirmDialog();
-        return;
-    }
-    if (isDeckSettingsOpen()) closeDeckSettings();
-    if (isDeckRecordingsOpen()) closeDeckRecordings();
-    const settingsGroupsModal = document.getElementById('settings-groups-modal');
-    if (settingsGroupsModal && !settingsGroupsModal.classList.contains('hidden')) closeSettingsGroupsModal();
+/** Keep the keyboard inside the open dialog. */
+function trapDialogFocus(event, modal) {
+    const selector = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+    const focusable = Array.from(modal.querySelectorAll(selector)).filter(el => !el.disabled && el.offsetParent !== null);
+    if (focusable.length === 0) return;
+    const index = focusable.indexOf(document.activeElement);
+    const leaves = event.shiftKey ? index <= 0 : index < 0 || index === focusable.length - 1;
+    if (!leaves) return;
+    event.preventDefault();
+    focusable[event.shiftKey ? focusable.length - 1 : 0].focus();
 }
 
-function getDeckSettingsFocusableElements() {
-    const modal = document.getElementById('deck-settings-modal');
-    if (!modal || modal.classList.contains('hidden')) return [];
+document.addEventListener('keydown', event => {
+    if (document.getElementById('ask-dialog').open) return; // The browser handles this one.
+    const id = openDialogId();
+    if (!id) return;
+    if (event.key === 'Escape') DIALOG_CLOSERS[id]();
+    else if (event.key === 'Tab') trapDialogFocus(event, document.getElementById(id));
+});
 
-    const selectors = [
-        'a[href]',
-        'button:not([disabled])',
-        'input:not([disabled]):not([type="hidden"])',
-        'select:not([disabled])',
-        'textarea:not([disabled])',
-        '[tabindex]:not([tabindex="-1"])',
-    ];
-
-    return Array.from(modal.querySelectorAll(selectors.join(','))).filter((el) => {
-        const style = window.getComputedStyle(el);
-        return style.display !== 'none' && style.visibility !== 'hidden';
-    });
-}
-
-function handleDeckSettingsTabTrap(event) {
-    if (event.key !== 'Tab' || !isDeckSettingsOpen()) return;
-
-    const focusable = getDeckSettingsFocusableElements();
-    if (focusable.length === 0) {
-        event.preventDefault();
-        return;
-    }
-
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-
-    if (event.shiftKey && (active === first || !focusable.includes(active))) {
-        event.preventDefault();
-        last.focus();
-        return;
-    }
-
-    if (!event.shiftKey && (active === last || !focusable.includes(active))) {
-        event.preventDefault();
-        first.focus();
-    }
-}
-
-document.addEventListener('keydown', handleDeckSettingsEscape);
-document.addEventListener('keydown', handleDeckSettingsTabTrap);
+// Close on a click beside the dialog, but not when a text selection merely ends there.
+let dialogPressedOn = null;
+document.addEventListener('mousedown', event => { dialogPressedOn = event.target; });
+document.addEventListener('click', event => {
+    if (event.target === dialogPressedOn && event.target.id in DIALOG_CLOSERS) DIALOG_CLOSERS[event.target.id]();
+});
 
 async function saveDeckSettings() {
     if (!activeDeckSettingsHost) return;
@@ -4188,10 +4093,10 @@ async function saveDeckSettings() {
             } catch (_) { /* non-critical — stale values are acceptable */ }
         }
     } catch (e) {
-        if (statusEl) statusEl.innerText = 'Could not reach backend API.';
+        if (statusEl) statusEl.innerText = 'The server cannot be reached.';
     } finally {
         saveBtn.disabled = false;
-        saveBtn.innerText = 'Apply Settings';
+        saveBtn.innerText = 'Apply settings';
     }
 }
 
@@ -4199,31 +4104,31 @@ function _renderCurrentSettingsPanel(settings) {
     const currentEl = document.getElementById('deck-settings-current');
     if (!currentEl) return;
     const LABELS = {
-        'file format': 'File Format',
-        'video input': 'Video Input',
-        'audio input': 'Audio Input',
-        'audio codec': 'Audio Codec',
-        'default standard': 'Default Standard',
-        'audio input channels': 'Audio Input Channels',
-        'timecode input': 'Timecode Input',
-        'timecode output': 'Timecode Output',
-        'timecode preset': 'Timecode Preset',
-        'audio meters': 'Audio Meters',
+        'file format': 'File format',
+        'video input': 'Video input',
+        'audio input': 'Audio input',
+        'audio codec': 'Audio codec',
+        'default standard': 'Default standard',
+        'audio input channels': 'Audio input channels',
+        'timecode input': 'Timecode input',
+        'timecode output': 'Timecode output',
+        'timecode preset': 'Timecode preset',
+        'audio meters': 'Audio meters',
         'reel': 'Reel',
         'scene id': 'Scene ID',
-        'shot type': 'Shot Type',
+        'shot type': 'Shot type',
         'take': 'Take',
-        'take scenario': 'Take Scenario',
-        'take auto inc': 'Take Auto Increment',
-        'good take': 'Good Take',
+        'take scenario': 'Take scenario',
+        'take auto inc': 'Take auto increment',
+        'good take': 'Good take',
         'environment': 'Environment',
         'day night': 'Day/Night',
-        'project name': 'Project Name',
+        'project name': 'Project name',
         'camera': 'Camera',
         'director': 'Director',
-        'camera operator': 'Camera Operator',
+        'camera operator': 'Camera operator',
     };
-    let html = '<span class="block font-semibold text-slate-500 tracking-wide uppercase text-[10px] mb-1.5">Current Device Values</span>';
+    let html = '<span class="block font-semibold text-slate-500 tracking-wide uppercase text-xs mb-1.5">Current values on the deck</span>';
     const knownKeys = Object.keys(LABELS);
     knownKeys.forEach(key => {
         if (settings[key] !== undefined) {
@@ -4252,30 +4157,23 @@ Object.assign(window, {
     closeFolderBrowser,
     navigateFolder,
     selectCurrentFolder,
-    insertSlateGlobalTemplate,
-    insertSlatePerDeckTemplate,
     clearActiveEventContext,
     triggerPluginSync,
     addManualScheduleRow,
     selectActiveFromRow,
     saveScheduleNow,
     uploadScheduleFile,
-    openNativePicker,
-    openSiblingPicker,
     toggleSlateFields,
     toggleEventSlateFields,
     toggleDeckSlateSection,
     insertEventSlateTemplate,
     formatDeckCard,
     closeDeckFormatConfirmDialog,
-    handleDeckFormatConfirmBackdropClick,
     confirmDeckFormatAction,
     openDeckRecordings,
     closeDeckRecordings,
-    handleDeckRecordingsBackdropClick,
     openSettingsGroupsModal,
     closeSettingsGroupsModal,
-    handleSettingsGroupsBackdropClick,
     onSettingsGroupsGroupSelected,
     onSettingsGroupsTargetSelectionChanged,
     setSettingsGroupsTargetsAll,
@@ -4300,7 +4198,6 @@ Object.assign(window, {
     sendCommandToAll,
     openDeckSettings,
     closeDeckSettings,
-    handleDeckSettingsBackdropClick,
     saveDeckSettings,
     setDeckSettingsScopeAll,
     onDeckSettingsGroupSelected,
@@ -4337,8 +4234,6 @@ Object.assign(window, {
     wpApplyProfileWithTarget,
     wpCloseApModal,
     wpDeleteProfile,
-    wpTriggerPluginSync,
-    wpUploadScheduleFile,
     wpClearActiveEvent,
     closeWpPresenterModal,
     saveWpPresenter,
@@ -4352,31 +4247,19 @@ async function loadPluginManagerSystem() {
         const pluginRes = await hdFetch('/api/plugins');
         const plugins = await pluginRes.json();
         availablePlugins = Array.isArray(plugins) ? plugins : [];
-        const selector = document.getElementById('plugin-selector');
-
-        availablePlugins.forEach(p => {
-            const opt = document.createElement('option');
-            if (typeof p === 'string') {
-                opt.value = p;
-                opt.innerText = p.replace(/_/g, ' ').toUpperCase();
-            } else {
+        PLUGIN_PANEL_PREFIXES.forEach(prefix => {
+            const { selector } = pluginPanel(prefix);
+            availablePlugins.forEach(p => {
+                const opt = document.createElement('option');
                 opt.value = p.name;
-                opt.innerText = p.enabled === false ? `${p.label} (Unavailable)` : p.label;
+                opt.innerText = p.enabled === false ? `${p.label} (not available)` : p.label;
                 opt.disabled = p.enabled === false;
-            }
-            selector.appendChild(opt);
-        });
-
-        const savedSelection = localStorage.getItem(PLUGIN_SELECTION_STORAGE_KEY) || '';
-        const savedExists = availablePlugins.some(p => (typeof p === 'string' ? p : p.name) === savedSelection);
-        selector.value = savedExists ? savedSelection : '';
-
-        if (!selector.dataset.bound) {
+                selector.appendChild(opt);
+            });
             selector.addEventListener('change', () => applyPluginSelection(selector.value));
-            selector.dataset.bound = 'true';
-        }
-        currentPluginSelection = selector.value;
-        applyPluginSelection(selector.value);
+        });
+        const savedSelection = localStorage.getItem(PLUGIN_SELECTION_STORAGE_KEY) || '';
+        applyPluginSelection(availablePlugins.some(p => p.name === savedSelection) ? savedSelection : '');
 
         const scopeFilter = document.getElementById('schedule-scope-filter');
         if (!scopeFilter.dataset.bound) {
@@ -4424,7 +4307,7 @@ async function loadPluginManagerSystem() {
                         return;
                     }
                     mergeVisibleRowsIntoCache();
-                    requestWpScheduleSaveDebounced();
+                    requestScheduleSaveDebounced();
                 }
             });
             wpScheduleContainer.addEventListener('change', (event) => {
@@ -4432,7 +4315,7 @@ async function loadPluginManagerSystem() {
                 if (!(target instanceof HTMLElement)) return;
                 if (target.closest('.schedule-row-item')) {
                     mergeVisibleRowsIntoCache();
-                    requestWpScheduleSaveDebounced();
+                    requestScheduleSaveDebounced();
                 }
             });
             wpScheduleContainer.dataset.bound = 'true';
@@ -4642,8 +4525,8 @@ async function switchAppTab(tab) {
     });
 
     if (tab === 'webpresenter') {
-        if (title) title.textContent = 'Web Presenter Control Center';
-        if (subtitle) subtitle.textContent = 'Live streaming management for Blackmagic Web Presenters.';
+        if (title) title.textContent = 'Web Presenters';
+        if (subtitle) subtitle.textContent = 'Start, stop and set up your streams.';
         if (hdControls) hdControls.classList.add('hidden');
         if (wpControls) { wpControls.classList.remove('hidden'); wpControls.classList.add('flex'); }
         loadWpPresenters();
@@ -4652,7 +4535,6 @@ async function switchAppTab(tab) {
         if (scheduleSaved && (tabChanged || !scheduleDataLoaded)) await loadWpSchedule();
         else wpFilterSchedule();
         loadWpProfiles();
-        wpLoadPluginSelector();
         wpLoadApplyProfileSelect();
         wpPopulatePushProfileSelect();
         wpOnPushTargetChanged();
@@ -4666,8 +4548,8 @@ async function switchAppTab(tab) {
             pushTarget.dataset.bound = 'true';
         }
     } else {
-        if (title) title.textContent = 'HyperDeck Automation Center';
-        if (subtitle) subtitle.textContent = 'Automated multi-device media capture system.';
+        if (title) title.textContent = 'HyperDecks';
+        if (subtitle) subtitle.textContent = 'Record, copy and name recordings from all your decks.';
         if (hdControls) { hdControls.classList.remove('hidden'); hdControls.classList.add('flex'); }
         if (wpControls) wpControls.classList.add('hidden');
         stopWpSse();
@@ -4747,7 +4629,7 @@ function renderWpPresenterCards() {
     if (!container) return;
     const names = Object.keys(wpPresentersConfig);
     if (names.length === 0) {
-        container.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-4">No Web Presenters configured. Click "+ Add" to get started.</div>';
+        container.innerHTML = '<div class="text-xs text-slate-500 px-2 py-4">No Web Presenters configured. Press Add or Scan network.</div>';
         return;
     }
 
@@ -4776,18 +4658,18 @@ function renderWpPresenterCards() {
         const statusColor = streaming ? 'bg-emerald-500' : (connected ? 'bg-slate-500' : 'bg-rose-500');
         const cacheColor = cacheUsed > 80 ? 'bg-rose-500' : (cacheUsed > 30 ? 'bg-amber-500' : 'bg-emerald-500');
 
-        const roleBadge = role === 'primary' ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-300 border border-emerald-500/30">PRIMARY</span>'
-            : role === 'backup' ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-600/20 text-amber-300 border border-amber-500/30">BACKUP</span>'
+        const roleBadge = role === 'primary' ? '<span class="text-xs px-1.5 py-0.5 rounded bg-emerald-600/20 text-emerald-300 border border-emerald-500/30">PRIMARY</span>'
+            : role === 'backup' ? '<span class="text-xs px-1.5 py-0.5 rounded bg-amber-600/20 text-amber-300 border border-amber-500/30">BACKUP</span>'
             : '';
-        const stageBadge = stage ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(stage)}</span>` : '';
+        const stageBadge = stage ? `<span class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(stage)}</span>` : '';
 
         // Event info line
         let eventInfoHtml = '';
         if (streaming && devicePlatform) {
-            eventInfoHtml = `<div class="text-[11px] text-emerald-400 mb-2">LIVE: ${escHtml(devicePlatform)}</div>`;
+            eventInfoHtml = `<div class="text-xs text-emerald-400 mb-2">LIVE: ${escHtml(devicePlatform)}</div>`;
         } else if (eventTitle) {
             const pushed = eventPlatform && devicePlatform && eventPlatform === devicePlatform;
-            eventInfoHtml = `<div class="text-[11px] mb-2 ${pushed ? 'text-brand-400' : 'text-slate-500'}">Next: <span class="text-white">${escHtml(eventTitle)}</span>${pushed ? ' <span class="text-[9px] px-1 py-0.5 rounded bg-brand-600/20 text-brand-300">CONFIGURED</span>' : ' <span class="text-[9px] px-1 py-0.5 rounded bg-amber-600/20 text-amber-300">NOT PUSHED</span>'}</div>`;
+            eventInfoHtml = `<div class="text-xs mb-2 ${pushed ? 'text-brand-400' : 'text-slate-500'}">Next: <span class="text-white">${escHtml(eventTitle)}</span>${pushed ? ' <span class="text-xs px-1 py-0.5 rounded bg-brand-600/20 text-brand-300">CONFIGURED</span>' : ' <span class="text-xs px-1 py-0.5 rounded bg-amber-600/20 text-amber-300">NOT SENT</span>'}</div>`;
         }
 
         const card = document.createElement('div');
@@ -4799,18 +4681,18 @@ function renderWpPresenterCards() {
                     <span class="text-sm font-medium text-white">${escHtml(name)}</span>
                     ${roleBadge}
                     ${stageBadge}
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(status)}</span>
+                    <span class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(status)}</span>
                 </div>
                 <div class="flex gap-1">
-                    <button onclick="openWpPresenterModal(${jsArg(name)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Edit</button>
-                    <button onclick="wpOpenSettings(${jsArg(host)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Config</button>
-                    <button onclick="wpRemovePresenter(${jsArg(name)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 transition cursor-pointer">Del</button>
+                    <button onclick="openWpPresenterModal(${jsArg(name)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Edit</button>
+                    <button onclick="wpOpenSettings(${jsArg(host)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Settings</button>
+                    <button onclick="wpRemovePresenter(${jsArg(name)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 transition cursor-pointer">Remove</button>
                 </div>
             </div>
             ${eventInfoHtml}
-            <div class="grid grid-cols-2 gap-2 text-[11px] mb-3">
+            <div class="grid grid-cols-2 gap-2 text-xs mb-3">
                 <div><span class="text-slate-500">Duration:</span> <span class="text-white">${escHtml(duration)}</span></div>
-                <div><span class="text-slate-500">Bitrate:</span> <span class="text-white">${escHtml(bitrate)} bps</span></div>
+                <div><span class="text-slate-500">Bitrate:</span> <span class="text-white">${formatBitrate(bitrate)}</span></div>
                 <div class="col-span-2">
                     <span class="text-slate-500">Cache:</span>
                     <div class="wp-cache-bar mt-1 inline-block w-24 align-middle ml-1">
@@ -4820,8 +4702,8 @@ function renderWpPresenterCards() {
                 </div>
             </div>
             <div class="flex gap-2">
-                <button onclick="wpStreamStart(${jsArg(host)})" ${streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Stream</button>
-                <button onclick="wpStreamStop(${jsArg(host)})" ${!streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End</button>
+                <button onclick="wpStreamStart(${jsArg(host)})" ${streaming ? 'disabled' : ''} class="flex-1 text-xs ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Start stream</button>
+                <button onclick="wpStreamStop(${jsArg(host)})" ${!streaming ? 'disabled' : ''} class="flex-1 text-xs ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End stream</button>
             </div>
         `;
         container.appendChild(card);
@@ -4843,11 +4725,11 @@ function updateWpGlobalStatus() {
     if (!allConnected) {
         el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-rose-500"></span><span class="text-rose-400">Some devices offline</span>';
     } else if (anyHighCache) {
-        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse"></span><span class="text-amber-400">Buffer building</span>';
+        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse"></span><span class="text-amber-400">Connection too slow</span>';
     } else if (anyStreaming) {
-        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400">All healthy — streaming</span>';
+        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400">Streaming</span>';
     } else {
-        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400">All healthy</span>';
+        el.innerHTML = '<span class="flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400">All connected</span>';
     }
 }
 
@@ -4912,17 +4794,18 @@ function wpStreamStart(host) {
     return wpControlStreams('start', 'Stream started', { hosts: [host] });
 }
 
-function wpStreamStop(host) {
-    return wpControlStreams('stop', 'Stream ended', { hosts: [host] });
+async function wpStreamStop(host) {
+    if (!await askUser(`End the stream on ${wpDeviceName(host)}?`, { confirmLabel: 'End stream', danger: true })) return;
+    await wpControlStreams('stop', 'Stream ended', { hosts: [host] });
 }
 
 async function wpStartAll() {
-    if (!confirm('Start streaming on ALL Web Presenters?')) return;
+    if (!await askUser('Start streaming on all Web Presenters?', { confirmLabel: 'Start all' })) return;
     await wpControlStreams('start-all', 'Stream started');
 }
 
 async function wpStopAll() {
-    if (!confirm('Stop streaming on ALL Web Presenters?')) return;
+    if (!await askUser('End the stream on all Web Presenters?', { confirmLabel: 'End all', danger: true })) return;
     await wpControlStreams('stop-all', 'Stream ended');
 }
 
@@ -4986,46 +4869,55 @@ async function saveWpPresenter() {
         await wpSend('/api/wp/presenters', { name, host, port, role, stage, previous_name: editName });
         closeWpPresenterModal();
         loadWpPresenters();
-        showToast(editName ? 'Presenter updated' : 'Presenter added', 'success');
+        showToast(editName ? 'Web Presenter saved' : 'Web Presenter added', 'success');
     } catch (error) { showToast(`The device was not saved. ${error.message}`, 'error'); }
 }
 
 async function wpRemovePresenter(name) {
-    if (!confirm(`Remove presenter "${name}"?`)) return;
+    if (!await askUser(`Remove the Web Presenter "${name}" from this app?`, { confirmLabel: 'Remove', danger: true })) return;
     try {
         await wpSend(`/api/wp/presenters/${encodeURIComponent(name)}`, undefined, 'DELETE');
         loadWpPresenters();
-        showToast('Presenter removed', 'success');
+        showToast('Web Presenter removed', 'success');
     } catch (error) { showToast(`The device was not removed. ${error.message}`, 'error'); }
 }
 
 async function wpDiscover() {
-    showToast('Scanning network for Web Presenters...', 'info');
-    const url = wpApiUrl(`/api/wp/discover`);
+    const button = document.getElementById('btn-wp-discover');
+    const list = document.getElementById('wp-discovery-list');
+    const subnetEl = document.getElementById('wp-discovery-subnet');
+    button.disabled = true;
+    button.innerText = 'Scanning…';
+    subnetEl.innerText = '';
+    list.innerHTML = '<li class="text-sm p-4 text-slate-400 text-center">Looking for Web Presenters on the network…</li>';
+    document.getElementById('wp-discovery-panel').classList.remove('hidden');
     try {
-        const res = await fetch(url);
+        const res = await wpFetch('/api/wp/discover');
+        if (!res.ok) throw new Error();
         const data = await res.json();
-        const found = data.found || [];
-        const subnet = data.subnet || '';
-        const scanned = data.scanned || 0;
-        if (found.length === 0) {
-            showToast(`No Web Presenters found in ${subnet} (${scanned} hosts scanned)`, 'info');
-        } else {
-            found.forEach(d => {
-                const name = d.label || d.model || d.ip;
-                if (!wpPresentersConfig[name]) {
-                    const saveUrl = wpApiUrl(`/api/wp/presenters`);
-                    fetch(saveUrl, {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({name, host: d.ip}),
-                    });
-                }
-            });
-            loadWpPresenters();
-            showToast(`Found ${found.length} Web Presenter(s) in ${subnet}`, 'success');
-        }
-    } catch (_) { showToast('Discovery failed', 'error'); }
+        subnetEl.innerText = `Searched network: ${data.subnet}`;
+        const existing = new Map(Object.values(wpPresentersConfig).map(wp => [wp.host, wp.name]));
+        const devices = (data.found || []).map(d => ({ ip: d.ip, label: d.label || d.model, existing: existing.get(d.ip) }));
+        renderDiscoveryList(list, devices, addDiscoveredPresenter);
+    } catch (_) {
+        list.innerHTML = '<li class="text-sm p-4 text-rose-400 text-center">The scan failed. Check the network connection and try again.</li>';
+    } finally {
+        button.disabled = false;
+        button.innerText = 'Scan network';
+    }
+}
+
+async function addDiscoveredPresenter({ ip, label }) {
+    const name = uniqueName(label || 'New_Web_Presenter', new Set(Object.keys(wpPresentersConfig)));
+    try {
+        await wpSend('/api/wp/presenters', { name, host: ip, previous_name: '' });
+        await loadWpPresenters();
+        showToast(`${name} was added.`, 'success');
+        return true;
+    } catch (error) {
+        showToast(`${name} was not added. ${error.message}`, 'error');
+        return false;
+    }
 }
 
 function wpDsSelectOptions(csv, current) {
@@ -5067,7 +4959,7 @@ async function wpOpenSettings(host) {
         window.wpDsState = state;
 
         let html = '';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Device</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Device</div>';
         html += wpDsRow('Model', idn.Model);
         html += wpDsRow('Label', idn.Label);
         html += wpDsRow('Unique ID', idn['Unique ID']);
@@ -5076,47 +4968,47 @@ async function wpOpenSettings(host) {
         html += wpDsRow('Hardware Version', ver['Hardware Version']);
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Stream State</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Stream State</div>';
         html += wpDsRow('Status', state.status);
-        html += wpDsRow('Bitrate', state.bitrate ? `${state.bitrate} bps` : '');
+        html += wpDsRow('Bitrate', state.bitrate ? formatBitrate(state.bitrate) : '');
         html += wpDsRow('Duration', state.duration);
         html += wpDsRow('Cache Used', state.cache_used);
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Network</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Network</div>';
         html += wpDsRow('Interface Count', net['Interface Count']);
         html += wpDsRow('Default Interface', net['Default Interface']);
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Device Label</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Deck name</div>';
         html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Label</button>`;
+        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Label</button>`;
 
         (data.network_interfaces || []).forEach((ifc, idx) => {
             html += '<div class="border-t border-slate-800 my-3"></div>';
-            html += `<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Network Interface ${idx}: ${escHtml(ifc.Name || '')}</div>`;
+            html += `<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Network Interface ${idx}: ${escHtml(ifc.Name || '')}</div>`;
             html += wpDsRow('MAC Address', ifc['MAC Address']);
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Dynamic IP (DHCP)</label><select id="wpds-net-dhcp-${idx}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"><option value="true"${ifc['Dynamic IP'] === 'true' ? ' selected' : ''}>DHCP (true)</option><option value="false"${ifc['Dynamic IP'] === 'false' ? ' selected' : ''}>Static (false)</option></select></div>`;
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static Addresses (ip/mask)</label><input id="wpds-net-addr-${idx}" value="${escAttr(ifc['Static Addresses'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Dynamic IP (DHCP)</label><select id="wpds-net-dhcp-${idx}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"><option value="true"${ifc['Dynamic IP'] === 'true' ? ' selected' : ''}>Automatic (DHCP)</option><option value="false"${ifc['Dynamic IP'] === 'false' ? ' selected' : ''}>Fixed address</option></select></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Fixed address (IP/mask)</label><input id="wpds-net-addr-${idx}" value="${escAttr(ifc['Static Addresses'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static Gateway</label><input id="wpds-net-gw-${idx}" value="${escAttr(ifc['Static Gateway'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static DNS Servers</label><input id="wpds-net-dns-${idx}" value="${escAttr(ifc['Static DNS Servers'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Priority</label><input id="wpds-net-prio-${idx}" value="${escAttr(ifc['Priority'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-            html += `<button onclick="wpSaveDeviceNetwork(${jsArg(host)}, ${idx})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
+            html += `<button onclick="wpSaveDeviceNetwork(${jsArg(host)}, ${idx})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
         });
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Audio</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Audio</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Monitor Out Audio Source</label><select id="wpds-audio-source" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(audio['Available Monitor Out Audio Sources'], audio['Current Monitor Out Audio Source'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
+        html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save UI</button>`;
+        html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save display</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Stream Settings (editable)</div>';
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Stream settings</div>';
         html += `
             <div class="grid grid-cols-2 gap-2 mt-2">
                 <div><label class="text-slate-500 block mb-1">Video Mode</label><select id="wpds-videomode" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(s['Available Video Modes'], s['Video Mode'])}</select></div>
@@ -5130,10 +5022,10 @@ async function wpOpenSettings(host) {
         `;
 
         html += '<div class="flex gap-2 mt-4">';
-        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="flex-1 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
-        html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="text-[11px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
+        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="flex-1 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
+        html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
         html += '</div>';
-        html += '<p id="wpds-result" class="text-[10px] text-slate-400 mt-2 whitespace-pre-wrap"></p>';
+        html += '<p id="wpds-result" class="text-xs text-slate-400 mt-2 whitespace-pre-wrap"></p>';
 
         content.innerHTML = html;
     } catch (_) {
@@ -5164,8 +5056,9 @@ async function wpSaveDeviceSettings(host) {
     const streaming = ['connecting', 'streaming', 'flushing', 'interrupted']
         .includes(String((window.wpDsState || {}).status || '').trim().toLowerCase());
     if (streaming) {
-        const ok = window.confirm(
-            'This device is currently LIVE. Changing stream settings may interrupt the broadcast. Continue?'
+        const ok = await askUser(
+            'This device is live. Changing the stream settings may interrupt the broadcast.',
+            { confirmLabel: 'Change anyway', danger: true }
         );
         if (!ok) {
             if (resultEl) resultEl.textContent = 'Cancelled: device is live.';
@@ -5276,7 +5169,7 @@ function wpApplyPlatformPreset() {
     const platform = document.getElementById('wp-cfg-platform').value;
     const preset = STREAM_PLATFORM_PRESETS[platform];
     if (!preset) {
-        showToast('No URL preset available for this platform. Enter URLs manually.', 'info');
+        showToast('There are no standard addresses for this platform. Enter them by hand.', 'info');
         return;
     }
     const primaryUrl = document.getElementById('wp-cfg-primary-url');
@@ -5284,7 +5177,7 @@ function wpApplyPlatformPreset() {
     if (primaryUrl && preset.primary) primaryUrl.value = preset.primary;
     if (backupUrl && preset.backup) backupUrl.value = preset.backup;
     const s = document.getElementById('wp-cfg-status');
-    if (s) { s.textContent = `Applied ${platform} URL preset`; s.className = 'text-[10px] text-emerald-400 mt-2'; }
+    if (s) { s.textContent = `Addresses for ${platform} filled in`; s.className = 'text-xs text-emerald-400 mt-2'; }
 }
 
 // --- Profile Selection & Field Locking ---
@@ -5308,7 +5201,7 @@ function setStreamFormStatus(message, tone = 'text-slate-400') {
     const status = document.getElementById('wp-cfg-status');
     if (!status) return;
     status.textContent = message;
-    status.className = `text-[10px] ${tone} mt-2`;
+    status.className = `text-xs ${tone} mt-2`;
 }
 
 /** Put settings from a profile, an event or the active stream into the form. */
@@ -5396,13 +5289,13 @@ async function wpLoadActiveToForm() {
         const active = await res.json();
         wpFillStreamForm(active);
         wpSetFormProfile('');
-        setStreamFormStatus('Loaded active config', 'text-emerald-400');
+        setStreamFormStatus('Loaded the current settings', 'text-emerald-400');
         if (active.stream_profile) {
             document.getElementById('wp-cfg-profile').value = active.stream_profile;
             await wpOnProfileSelected();
         }
     } catch (_) {
-        setStreamFormStatus('Failed to load config', 'text-rose-400');
+        setStreamFormStatus('The current settings could not be loaded', 'text-rose-400');
     }
 }
 
@@ -5445,7 +5338,7 @@ async function wpSaveStreamConfig() {
         }
         await wpSend('/api/wp/active', settings);
         setStreamFormStatus('Saved', 'text-emerald-400');
-        showToast('Stream configuration saved', 'success');
+        showToast('Stream settings saved', 'success');
     } catch (error) {
         setStreamFormStatus('Save failed', 'text-rose-400');
         showToast(`Nothing was saved. ${error.message}`, 'error');
@@ -5479,12 +5372,12 @@ async function loadWpProfiles() {
                     row.innerHTML = `
                         <div class="flex-1 min-w-0">
                             <span class="text-white">${escHtml(p.name)}</span>
-                            <span class="text-[10px] text-slate-500 ml-2">${escHtml(desc)}</span>
+                            <span class="text-xs text-slate-500 ml-2">${escHtml(desc)}</span>
                         </div>
                         <div class="flex gap-1 ml-2 shrink-0">
-                            <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
-                            <button onclick="wpEditProfile(${jsArg(p.name)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
-                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
+                            <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
+                            <button onclick="wpEditProfile(${jsArg(p.name)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
+                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Remove</button>
                         </div>
                     `;
                     container.appendChild(row);
@@ -5496,7 +5389,7 @@ async function loadWpProfiles() {
         const configSelect = document.getElementById('wp-cfg-profile');
         if (configSelect) {
             const currentVal = configSelect.value;
-            configSelect.innerHTML = '<option value="">None (manual)</option>';
+            configSelect.innerHTML = '<option value="">None</option>';
             (Array.isArray(profiles) ? profiles : []).forEach(p => {
                 const opt = document.createElement('option');
                 opt.value = p.name;
@@ -5509,7 +5402,7 @@ async function loadWpProfiles() {
 }
 
 async function wpSaveAsProfile() {
-    const name = (prompt('Profile name:') || '').trim();
+    const name = await askUser('Name of the new profile:', { confirmLabel: 'Save', input: '' });
     if (!name) return;
     try {
         await wpSend('/api/wp/profiles', { name, settings: wpCollectStreamConfig() });
@@ -5584,7 +5477,7 @@ async function wpApplyProfileWithTarget() {
     if (!built) return;
     const target = built.target;
 
-    if (scope !== 'device' && !confirm(`Apply profile "${wpApProfileName}" to all matching devices?`)) return;
+    if (scope !== 'device' && !await askUser(`Send the profile "${wpApProfileName}" to all matching devices?`, { confirmLabel: 'Send' })) return;
 
     try {
         const data = await wpSend('/api/wp/profiles/apply', { profile: wpApProfileName, target });
@@ -5605,7 +5498,7 @@ function wpCloseApModal() {
 }
 
 async function wpDeleteProfile(name) {
-    if (!confirm(`Delete profile "${name}"?`)) return;
+    if (!await askUser(`Delete the profile "${name}"?`, { confirmLabel: 'Delete', danger: true })) return;
     try {
         await wpSend(`/api/wp/profiles/${encodeURIComponent(name)}`, undefined, 'DELETE');
         if (activeProfileName === name) wpDetachProfile();
@@ -5623,7 +5516,7 @@ async function loadWpKeyPlugins() {
         wpKeyPlugins = await res.json();
         const select = document.getElementById('wp-key-plugin-select');
         if (!select) return;
-        select.innerHTML = '<option value="">Select a key provider...</option>';
+        select.innerHTML = '<option value="">Choose where to fetch from...</option>';
         wpKeyPlugins.forEach(p => {
             const opt = document.createElement('option');
             opt.value = p.name;
@@ -5647,7 +5540,7 @@ function wpLoadApplyProfileSelect() {
     if (!select) return;
     const url = wpApiUrl(`/api/wp/profiles`);
     fetch(url).then(r => r.json()).then(profiles => {
-        select.innerHTML = '<option value="">Select a profile...</option>';
+        select.innerHTML = '<option value="">Choose a profile...</option>';
         (Array.isArray(profiles) ? profiles : []).forEach(p => {
             const opt = document.createElement('option');
             opt.value = p.name;
@@ -5686,7 +5579,7 @@ async function applyStreamToAllEvents(settings, profileName) {
 }
 
 async function wpApplyConfigToAllEvents() {
-    if (!confirm(`Apply current stream settings to ALL ${scheduleDataCache.length} events?`)) return;
+    if (!await askUser(`Use these stream settings for all ${scheduleDataCache.length} events? Their own stream settings are replaced.`, { confirmLabel: 'Use for all' })) return;
     await applyStreamToAllEvents(wpCollectStreamConfig(), '');
 }
 
@@ -5694,7 +5587,8 @@ async function wpApplyProfileToAllEvents() {
     const name = document.getElementById('wp-apply-profile-select')?.value;
     if (!name) { showToast('Select a profile first', 'warning'); return; }
     const profile = await wpFetchProfile(name);
-    if (!profile || !confirm(`Apply profile "${name}" to ALL ${scheduleDataCache.length} events?`)) return;
+    if (!profile) return;
+    if (!await askUser(`Use the profile "${name}" for all ${scheduleDataCache.length} events? Their own stream settings are replaced.`, { confirmLabel: 'Use for all' })) return;
     await applyStreamToAllEvents(profile.settings, name);
 }
 
@@ -5854,7 +5748,7 @@ async function wpPushToTarget() {
     }
 
     // Safety confirmation for broad targets (backend queues live devices).
-    if (scope !== 'device' && !confirm('Apply settings to all matching devices?')) return;
+    if (scope !== 'device' && !await askUser('Send these settings to all matching devices?', { confirmLabel: 'Send' })) return;
 
     try {
         const data = await wpSend('/api/wp/profiles/apply', payload);
@@ -5869,16 +5763,15 @@ function wpPopulatePushProfileSelect() {
     const select = document.getElementById('wp-push-profile');
     if (!select) return;
     loadWpProfilesIntoSelect(select, select.value);
-    if (select.options.length && select.options[0].value === '') {
-        select.options[0].textContent = 'Use current form';
-    }
 }
 
 async function wpPushEventToDevices(buttonEl) {
     const row = buttonEl.closest('.schedule-row-item');
     if (!row) return;
     const id = (row.querySelector('.sch-id')?.value || '').trim();
-    if (!id) { showToast('Event has no id to push', 'warning'); return; }
+    if (!id) { showToast('Give the event a date and time first.', 'warning'); return; }
+    const title = row.querySelector('.sch-title').value.trim() || id;
+    if (!await askUser(`Send the stream settings of "${title}" to the devices on its stage?`, { confirmLabel: 'Send' })) return;
     if (scheduleSaveDebounceTimer || scheduleHasUnsavedChanges) {
         if (!(await saveScheduleNow())) return;
     }
@@ -5921,7 +5814,7 @@ async function wpFetchKeys() {
     const select = document.getElementById('wp-key-plugin-select');
     const status = document.getElementById('wp-key-plugin-status');
     const pluginName = select?.value;
-    if (!pluginName) { showToast('Select a key provider first', 'warning'); return; }
+    if (!pluginName) { showToast('Choose where to fetch from first', 'warning'); return; }
 
     if (status) status.textContent = 'Fetching keys...';
     const url = wpApiUrl(`/api/wp/plugins/keys/fetch/${pluginName}`);
@@ -5942,149 +5835,16 @@ async function wpFetchKeys() {
     }
 }
 
-// --- WP Active Metadata Schedule Panel ---
-async function wpLoadPluginSelector() {
-    const url = hdApiUrl(`/api/plugins`);
-    try {
-        const res = await fetch(url);
-        const plugins = await res.json();
-        const select = document.getElementById('wp-plugin-selector');
-        if (!select) return;
-        select.innerHTML = '<option value="">Manual Entry Only</option>';
-        (Array.isArray(plugins) ? plugins : []).forEach(p => {
-            const opt = document.createElement('option');
-            opt.value = p.name;
-            opt.textContent = p.label || p.name;
-            opt.disabled = p.enabled === false;
-            select.appendChild(opt);
-        });
-        if (!select.dataset.bound) {
-            select.addEventListener('change', () => {
-                applyPluginSelection(select.value);
-            });
-            select.dataset.bound = 'true';
-        }
-        // Keep the selection in sync with the HyperDeck tab (shared storage).
-        const savedSel = localStorage.getItem(PLUGIN_SELECTION_STORAGE_KEY) || '';
-        const savedOk = (Array.isArray(plugins) ? plugins : []).some(p => p.name === savedSel);
-        select.value = savedOk ? savedSel : '';
-        wpOnPluginSelectChange();
-    } catch (_) {}
-}
-
-// Reflect the current Web Presenter plugin selection into its description, sync
-// button, upload panel and dynamic inputs.
-function wpOnPluginSelectChange() {
-    const select = document.getElementById('wp-plugin-selector');
-    if (!select) return;
-    const desc = document.getElementById('wp-plugin-description');
-    const syncBtn = document.getElementById('wp-btn-plugin-sync');
-    const uploadPanel = document.getElementById('wp-plugin-upload-panel');
-    const plugin = (typeof availablePlugins !== 'undefined' ? availablePlugins : []).find(pl => pl.name === select.value);
-    renderPluginInputs('wp-plugin-inputs', 'wp-plugin', plugin?.inputs || []);
-    if (!select.value) {
-        if (desc) desc.textContent = 'No plugin selected. Manual schedule editing is active.';
-        if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = 'Fetch & Sync Schedule'; }
-        if (uploadPanel) uploadPanel.classList.add('hidden');
-    } else {
-        if (desc) desc.textContent = plugin?.description || '';
-        if (plugin?.supports_upload) {
-            if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'Use Upload Below'; }
-            if (uploadPanel) uploadPanel.classList.remove('hidden');
-        } else {
-            if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = 'Fetch & Sync Schedule'; }
-            if (uploadPanel) uploadPanel.classList.add('hidden');
-        }
-    }
-}
-
-// Sync the Active Metadata Schedule dropdown between the HyperDeck and Web
-// Presenter tabs (they share the same plugin source and storage key).
+/** Use the same schedule source on both tabs. */
 function applyPluginSelection(name) {
-    const pluginSel = document.getElementById('plugin-selector');
-    const wpSel = document.getElementById('wp-plugin-selector');
-    const setSafe = (el, val) => {
-        if (!el) return;
-        el.value = val;
-        if (el.value !== val) el.value = '';
-    };
-    setSafe(pluginSel, name);
-    setSafe(wpSel, name);
     currentPluginSelection = name;
     localStorage.setItem(PLUGIN_SELECTION_STORAGE_KEY, name);
     updatePluginDetails();
-    wpOnPluginSelectChange();
-}
-
-async function wpTriggerPluginSync() {
-    const select = document.getElementById('wp-plugin-selector');
-    const status = document.getElementById('wp-plugin-sync-status');
-    const pluginName = select?.value;
-    if (!pluginName) {
-        showToast('Select a schedule plugin first', 'warning');
-        return;
-    }
-
-    const plugin = (typeof availablePlugins !== 'undefined' ? availablePlugins : []).find(p => p.name === pluginName);
-    if (plugin?.supports_upload) {
-        if (status) status.textContent = 'This plugin requires file upload. Use the upload panel below.';
-        return;
-    }
-
-    if (status) status.textContent = 'Syncing...';
-    const url = hdApiUrl(`/api/plugins/run/${pluginName}`);
-    const payload = readPluginInputs('wp-plugin', plugin?.inputs || []);
-    try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (data.status === 'success') {
-            await loadWpSchedule();
-            if (status) status.textContent = `Last sync: ${data.items_synced || 0} rows loaded from ${pluginName}`;
-            showToast(`Synced ${data.items_synced || 0} events`, 'success');
-        } else {
-            if (status) status.textContent = data.message || 'Sync returned no data';
-        }
-    } catch (_) {
-        if (status) status.textContent = 'Sync failed — is HyperDeck service running?';
-    }
-}
-
-async function wpUploadScheduleFile() {
-    const select = document.getElementById('wp-plugin-selector');
-    const fileInput = document.getElementById('wp-plugin-file-input');
-    const status = document.getElementById('wp-plugin-upload-status');
-    const pluginName = select?.value;
-    if (!pluginName) { showToast('Select a plugin first', 'warning'); return; }
-    if (!fileInput?.files[0]) { showToast('Select a file first', 'warning'); return; }
-
-    if (status) status.textContent = 'Uploading...';
-    const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
-
-    const url = hdApiUrl(`/api/plugins/upload/${pluginName}`);
-    try {
-        const res = await fetch(url, {method: 'POST', body: formData});
-        const data = await res.json();
-        if (data.status === 'success') {
-            await loadWpSchedule();
-            if (status) status.textContent = `Uploaded: ${data.items_synced || 0} rows loaded`;
-            showToast(`Uploaded ${data.items_synced || 0} events`, 'success');
-        } else {
-            if (status) status.textContent = data.message || 'Upload returned no data';
-        }
-    } catch (_) {
-        if (status) status.textContent = 'Upload failed';
-    }
 }
 
 function wpUpdateStagedEventHud() {
     const titleEl = document.getElementById('wp-hud-active-title');
     const idEl = document.getElementById('wp-hud-active-id');
-    const modeEl = document.getElementById('wp-hud-mode-badge');
     const clearBtn = document.getElementById('wp-btn-clear-context');
     if (!titleEl) return;
 
@@ -6092,14 +5852,12 @@ function wpUpdateStagedEventHud() {
         const event = scheduleDataCache.find(e => e.id === globallyActiveEventId);
         if (event) {
             titleEl.textContent = event.planned_title || event.id || 'Untitled Event';
-            idEl.textContent = event.id || '';
-            if (modeEl) { modeEl.textContent = 'MANUAL'; modeEl.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30'; }
+            idEl.textContent = 'Recordings get this title.';
             if (clearBtn) clearBtn.classList.remove('hidden');
         }
     } else {
-        titleEl.textContent = 'Default (Time & Date Fallback)';
-        idEl.textContent = 'No active event selection';
-        if (modeEl) { modeEl.textContent = 'AUTO'; modeEl.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'; }
+        titleEl.textContent = 'None';
+        idEl.textContent = 'Recordings are named by date, time and deck.';
         if (clearBtn) clearBtn.classList.add('hidden');
     }
 }
@@ -6167,18 +5925,18 @@ function wpFilterSchedule() {
     container.innerHTML = '';
     if (filtered.length === 0) {
         const empty = document.createElement('div');
-        empty.className = 'text-[11px] text-slate-500 italic px-1 py-1';
-        empty.innerText = filter === 'in_scope' ? 'No rows match current stage scope.' : 'No schedule events. Add events or sync from a plugin.';
+        empty.className = 'text-xs text-slate-500 italic px-1 py-1';
+        empty.innerText = filter === 'in_scope' ? 'No events on your stages.' : 'No events yet. Add one below, or fetch a schedule.';
         container.appendChild(empty);
-        if (counter) counter.textContent = '0 records';
+        if (counter) counter.textContent = '0 events';
         return;
     }
 
     if (counter) {
         if (filter === 'in_scope') {
-            counter.textContent = `${filtered.length}/${scheduleDataCache.length} in scope`;
+            counter.textContent = `${filtered.length}/${scheduleDataCache.length} events`;
         } else {
-            counter.textContent = `${scheduleDataCache.length} records`;
+            counter.textContent = `${scheduleDataCache.length} events`;
         }
     }
 
@@ -6189,20 +5947,17 @@ function wpFilterSchedule() {
         container.appendChild(row);
 
         // Show/hide stream settings based on active tab
-        const toggle = row.querySelector('.wp-stream-toggle');
-        if (toggle) {
-            toggle.style.display = showStreamSettings ? '' : 'none';
-        }
+        row.querySelectorAll('.wp-stream-toggle').forEach(el => { el.style.display = showStreamSettings ? '' : 'none'; });
 
         // Re-expand stream settings if they were open before re-render
         const key = row.dataset.rowKey;
         if (showStreamSettings && expandedStreamRows.has(key)) {
             const fields = row.querySelector('.sch-stream-fields');
-            const btn = Array.from(row.querySelectorAll('button')).find(b => b.textContent.includes('Stream Settings'));
+            const btn = row.querySelector('.sch-stream-button');
             if (fields && btn) {
                 fields.style.display = '';
                 fields.classList.remove('hidden');
-                btn.innerText = 'Hide Stream Settings';
+                btn.setAttribute('aria-expanded', 'true');
                 const select = fields.querySelector('.sch-stream-profile');
                 if (select && select.value) {
                     loadWpProfilesIntoSelect(select, select.value);
@@ -6300,11 +6055,11 @@ async function loadYoutubeConfig() {
         youtubeSecretHint();
         const status = document.getElementById('yt-config-status');
         if (data.configured) {
-            status.textContent = 'Credentials configured — ready to sign in';
-            status.className = 'text-[10px] text-emerald-400';
+            status.textContent = 'Saved. You can sign in now.';
+            status.className = 'text-xs text-emerald-400';
         } else {
-            status.textContent = 'Enter Client ID and Secret, then save before signing in';
-            status.className = 'text-[10px] text-slate-500';
+            status.textContent = 'Enter Client ID and Secret first';
+            status.className = 'text-xs text-slate-500';
         }
     } catch (_) {}
 }
@@ -6328,9 +6083,9 @@ async function saveYoutubeConfig() {
     youtubeSavedClientId = clientId;
     document.getElementById('yt-client-secret').value = '';
     youtubeSecretHint();
-    status.textContent = 'Credentials saved — ready to sign in';
-    status.className = 'text-[10px] text-emerald-400';
-    showToast('YouTube credentials saved', 'success');
+    status.textContent = 'Saved. You can sign in now.';
+    status.className = 'text-xs text-emerald-400';
+    showToast('YouTube settings saved', 'success');
     return true;
 }
 
@@ -6344,15 +6099,15 @@ async function youtubeSignIn() {
         const data = await res.json();
         if (data.auth_url) {
             status.textContent = 'Opening Google sign-in...';
-            status.className = 'text-[10px] text-brand-400';
+            status.className = 'text-xs text-brand-400';
             window.open(data.auth_url, 'youtube_auth', 'width=500,height=600,left=200,top=200');
         } else {
-            status.textContent = 'Failed to generate auth URL';
-            status.className = 'text-[10px] text-rose-400';
+            status.textContent = 'The sign-in page could not be opened';
+            status.className = 'text-xs text-rose-400';
         }
     } catch (_) {
         status.textContent = 'Failed to connect to server';
-        status.className = 'text-[10px] text-rose-400';
+        status.className = 'text-xs text-rose-400';
     }
 }
 
@@ -6363,16 +6118,16 @@ window.addEventListener('message', (event) => {
         if (event.data.success) {
             if (status) {
                 status.textContent = 'YouTube account connected!';
-                status.className = 'text-[10px] text-emerald-400';
+                status.className = 'text-xs text-emerald-400';
             }
             showToast('YouTube account connected successfully', 'success');
             loadYoutubeConfig();
         } else {
             if (status) {
-                status.textContent = 'Authorization failed — try again';
-                status.className = 'text-[10px] text-rose-400';
+                status.textContent = 'Sign-in failed. Try again.';
+                status.className = 'text-xs text-rose-400';
             }
-            showToast('YouTube authorization failed', 'error');
+            showToast('YouTube sign-in failed', 'error');
         }
     }
 });
@@ -6411,7 +6166,7 @@ function showYoutubeSetupGuide() {
                 <li>For Application type, select <strong>Web application</strong></li>
                 <li>Name it (e.g. "HyperDeck Web")</li>
                 <li>Under <strong>Authorized redirect URIs</strong>, add:
-                    <div class="bg-slate-950 border border-slate-800 rounded p-2 mt-1 font-mono text-[11px] text-slate-300" id="yt-redirect-uri">Loading...</div>
+                    <div class="bg-slate-950 border border-slate-800 rounded p-2 mt-1 font-mono text-xs text-slate-300" id="yt-redirect-uri">Loading...</div>
                 </li>
                 <li class="text-amber-400/90">⚠ Google only allows <code class="font-mono">http://</code> redirect URIs for <strong>localhost</strong>. If you reach this UI over a LAN IP (e.g. <code class="font-mono">http://192.168.x.x:8009</code>), sign-in fails with <em>redirect_uri_mismatch</em> — use an SSH tunnel to localhost (<code class="font-mono">ssh -L 8009:localhost:8009 user@host</code>) or put the UI behind HTTPS.</li>
                 <li>Click <strong>Create</strong></li>

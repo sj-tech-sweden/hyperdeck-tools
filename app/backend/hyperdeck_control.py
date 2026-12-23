@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.backend.config_store import configured_port, split_host_port
+from app.backend.utils import describe_error
 
 HYPERDECK_PORT = 9993
 COMMAND_TIMEOUT = 5.0
@@ -82,7 +83,7 @@ async def send_hyperdeck_command(
     except OSError as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"Could not connect to HyperDeck at {host}:{port}: {exc}",
+            detail=f"Could not connect to HyperDeck at {host}:{port}. {describe_error(exc)}",
         )
 
     try:
@@ -112,7 +113,7 @@ async def send_hyperdeck_command(
     except OSError as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"Communication error with HyperDeck at {host}:{port}: {exc}",
+            detail=f"Communication error with HyperDeck at {host}:{port}. {describe_error(exc)}",
         )
     finally:
         try:
@@ -189,7 +190,9 @@ async def send_hyperdeck_prepare_confirm(
             "error": "",
         }
     except (ConnectionError, TimeoutError, OSError) as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to communicate with deck at {host}:{port}: {exc}") from exc
+        raise HTTPException(
+            status_code=502, detail=f"Failed to communicate with deck at {host}:{port}. {describe_error(exc)}"
+        ) from exc
     finally:
         try:
             if writer is not None:

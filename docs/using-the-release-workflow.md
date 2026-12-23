@@ -105,7 +105,7 @@ docker run -d \
 - `/data` holds all settings, schedules, uploads and logs. Keep it on a volume, or they
   are lost when the container is replaced.
 - Choose `/mnt/recordings` as the destination folder in the app.
-- `--network host` lets **Scan Network** find your devices, and works on Linux. On Docker
+- `--network host` lets **Scan network** find your devices, and works on Linux. On Docker
   Desktop, use `-p 8008:8008 -p 8009:8009` instead and add devices by IP address.
 
 ### Environment Variables

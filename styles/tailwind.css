@@ -71,6 +71,9 @@
     background: var(--color-slate-950) radial-gradient(circle at top left, #14222a, var(--color-slate-950) 55rem) no-repeat;
   }
 
+  /* Big enough to hit on a touch screen. */
+  button, select, input:not([type="checkbox"]) { min-height: 28px; }
+
   /* Raleway's own digits are uneven in height, which is hard to read in names such as "Deck 10". */
   h1, h2, h3, h4 {
     font-family: var(--font-heading);

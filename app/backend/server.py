@@ -1046,7 +1046,7 @@ async def run_plugin(plugin_name: str, payload: Optional[dict[str, Any]] = None)
         else:
             return {"status": "warning", "message": "Plugin executed but returned zero assets."}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Runtime error running plugin routine: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"The schedule could not be read: {e}")
 
 @app.post("/api/plugins/upload/{plugin_name}")
 async def upload_plugin_source_file(plugin_name: str, file: UploadFile = File(...)):
@@ -1343,7 +1343,13 @@ async def get_deck_states():
 
     if global_deck_state_cache:
         enriched = {}
-        for host, state in global_deck_state_cache.items():
+        # The decks poll in parallel, so the cache is in the order they answered. Show the order of the settings.
+        order = [split_host_port(value, HYPERDECK_PORT)[0] for value in hyperdecks.values()]
+        in_order = sorted(
+            global_deck_state_cache.items(),
+            key=lambda item: order.index(item[0]) if item[0] in order else len(order),
+        )
+        for host, state in in_order:
             state_name = str(state.get("name", "")).strip()
             resolution = per_deck_resolutions.get(state_name, {
                 "deck_stage": resolve_deck_stage(config, state_name),
