@@ -51,6 +51,10 @@ Open:
 - `http://localhost:8008` for HyperDecks
 - `http://localhost:8009` for Web Presenters
 
+The page is in English or Swedish and has a dark and a light theme. Both are chosen at the
+top of the page and remembered in that browser. The Swedish texts are in
+`app/frontend/swedish.js`.
+
 The first person to open the page chooses the password, so do that right after
 installing. See [Password and access](#password-and-access).
 

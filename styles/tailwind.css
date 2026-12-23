@@ -56,6 +56,41 @@
   --color-rose-950: #2b1214;
 
   --color-sky-500: #4f80ff; /* --ec-profile-blue */
+
+  /* Behind an open dialog, the same in both themes */
+  --color-scrim: #0c1114;
+}
+
+/* Light theme. The page asks for it with data-theme="light" on <html> (see preferences.js). The
+   steps keep their role: 100 is the strongest text and 950 the page behind the panels. */
+:root[data-theme="light"] {
+  --color-slate-100: #111827; /* --ec-text */
+  --color-slate-200: #1f2b2b;
+  --color-slate-300: #2f3a3a; /* --ec-drawer-text */
+  --color-slate-400: #475652;
+  --color-slate-500: #586863;
+  --color-slate-600: #93a39b;
+  --color-slate-700: #cbd8d0;
+  --color-slate-800: #dce6df;
+  --color-slate-900: #ffffff; /* --ec-surface */
+  --color-slate-950: #f3f9f3; /* --ec-bg */
+
+  --color-brand-300: #1f5829;
+  --color-brand-400: #29713a;
+  --color-brand-950: #bfe3c8;
+  --color-emerald-300: #23612d;
+  --color-emerald-400: #29713a;
+
+  --color-amber-300: #744800;
+  --color-amber-400: #805000;
+
+  --color-red-300: #9c2323;
+  --color-red-900: #fbdcdc;
+  --color-rose-200: #7f1d1d;
+  --color-rose-300: #9c2323;
+  --color-rose-400: #b02c2c;
+  --color-rose-500: #c23a3a;
+  --color-rose-950: #fbdcdc;
 }
 
 @font-face {
@@ -69,6 +104,11 @@
   html {
     color-scheme: dark;
     background: var(--color-slate-950) radial-gradient(circle at top left, #14222a, var(--color-slate-950) 55rem) no-repeat;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+    background: var(--color-slate-950);
   }
 
   /* Big enough to hit on a touch screen. */
@@ -119,6 +159,7 @@
   .icon-calendar { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-1V1h-2zm3 18H5V8h14v11z'/%3E%3C/svg%3E"); }
   .icon-clock { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z'/%3E%3Cpath d='M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z'/%3E%3C/svg%3E"); }
   .icon-key { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 10h-8.35A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H13l2 2 2-2 2 2 4-4.04L21 10zM7 15c-1.65 0-3-1.35-3-3s1.35-3 3-3 3 1.35 3 3-1.35 3-3 3z'/%3E%3C/svg%3E"); }
+  .icon-theme { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm1-17.93c3.94.49 7 3.85 7 7.93s-3.05 7.44-7 7.93V4.07z'/%3E%3C/svg%3E"); }
   .icon-logout { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m17 7-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z'/%3E%3C/svg%3E"); }
 }
 
