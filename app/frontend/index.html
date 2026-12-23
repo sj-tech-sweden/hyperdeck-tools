@@ -26,6 +26,10 @@
         </div>
     </header>
 
+    <div id="connection-banner" role="alert" class="hidden sticky top-0 z-40 border-b border-amber-500/30 bg-slate-900 px-4 py-2 text-center text-sm font-semibold text-amber-300">
+        Connection lost. The status below may be out of date. Trying to reconnect.
+    </div>
+
     <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
 
         <!-- Page title and actions -->
@@ -142,7 +146,7 @@
                         </div>
                         <div class="mt-2 flex items-center justify-between gap-3">
                             <button onclick="addManualScheduleRow()" class="text-[11px] text-slate-400 hover:text-white block font-medium cursor-pointer">+ Append event metadata</button>
-                            <button onclick="saveScheduleFromMatrix()" class="text-[11px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2.5 py-1.5 hover:bg-emerald-600 hover:text-white transition cursor-pointer">Save Schedule Changes</button>
+                            <button onclick="saveScheduleNow()" class="text-[11px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2.5 py-1.5 hover:bg-emerald-600 hover:text-white transition cursor-pointer">Save Schedule Changes</button>
                         </div>
                     </div>
                 </section>
