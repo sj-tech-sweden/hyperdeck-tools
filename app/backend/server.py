@@ -22,7 +22,7 @@ from app.backend import auth
 from app.backend.auth import AccessMiddleware
 from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
-from app.backend.paths import data_path
+from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
 from app.backend.utils import restrict_data_file_permissions, setup_logging
@@ -77,11 +77,10 @@ async def _config_unreadable(_request: Request, exc: ConfigUnreadableError) -> J
 
 SCHEDULE_FILE = data_path("schedule.json")
 ACTIVE_EVENT_FILE = data_path("active_event.json")
-PLUGINS_DIR = "app/backend/plugins/metadata"
-STORAGE_PLUGINS_DIR = "app/backend/plugins/storage"
+PLUGINS_DIR = program_path("backend", "plugins", "metadata")
 CONFIG_FILE = data_path("config.json") # Your core hyperdeck/destinations config
 UPLOADS_DIR = data_path("uploads")
-MODEL_CAPABILITY_PROFILES_FILE = "app/backend/model_capability_profiles.json"
+MODEL_CAPABILITY_PROFILES_FILE = program_path("backend", "model_capability_profiles.json")
 DEFAULT_CONFIG = {
     "destinations": [],
     "storage_destinations": [],
@@ -175,9 +174,6 @@ def load_model_capability_profiles() -> dict[str, dict[str, list[str]]]:
 _playback_schedule_tasks: dict[str, asyncio.Task] = {}
 _playback_schedule_status: dict[str, dict[str, Any]] = {}
 
-# Ensure the plugins directory exists out of the gate
-os.makedirs(PLUGINS_DIR, exist_ok=True)
-os.makedirs(STORAGE_PLUGINS_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 # --- Active Metadata Context Logic (Shared via File) ---
@@ -2411,7 +2407,7 @@ async def browse_host_folders(path: str = ""):
 # --- Frontend Static Asset Delivery ---
 # (Make sure this is placed AFTER all your @app.get("/api/...") routes)
 
-FRONTEND_DIR = "app/frontend"
+FRONTEND_DIR = program_path("frontend")
 
 if os.path.exists(FRONTEND_DIR):
     # 1. Serve the landing page directly at http://localhost:8008/

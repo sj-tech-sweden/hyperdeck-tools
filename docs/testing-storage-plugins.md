@@ -21,7 +21,7 @@ scraper) are already well covered and are not repeated here.
 | Plugin | Type | Offline-testable? | Notes |
 |--------|------|-------------------|-------|
 | Manual Entry | `custom` | Yes | Reads `app/backend/active_stream.json` |
-| YouTube Live | `youtube` | **No** | Needs real Google OAuth + an active broadcast |
+| YouTube Live | `youtube` | **No** | Needs real Google OAuth + a live or upcoming broadcast |
 
 The YouTube **Live** keys plugin and the SharePoint **storage** plugin are the
 two that must be pointed at the real services (you already noted this).
@@ -212,11 +212,11 @@ In short:
    (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`) or a
    config file at `app/backend/youtube_config.json`
    (`{ "client_id": …, "client_secret": …, "refresh_token": … }`).
-4. Start an **active** YouTube live broadcast in Studio.
+4. Schedule or start a YouTube live broadcast in Studio.
 5. Call `fetch_keys()` (async) and confirm it returns a non-empty
    `primary_url` (ingestion address) and `primary_key` (stream name).
 6. Expect a clear error (not a crash) when credentials are missing or there is
-   no active broadcast — that error handling is part of what to verify.
+   no live or upcoming broadcast — that error handling is part of what to verify.
 
 ---
 

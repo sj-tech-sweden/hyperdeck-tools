@@ -2,7 +2,7 @@
 
 This guide explains how to configure the **YouTube Live** keys plugin so the
 Web Presenter tool can automatically fetch the RTMP ingestion address and
-stream key for your active YouTube broadcast.
+stream key for your live or next YouTube broadcast.
 
 > The plugin is **auto-discovered** — it lives in
 > `app/backend/plugins/keys/youtube.py` and shows up as **"YouTube Live"** in
@@ -17,7 +17,8 @@ When the Web Presenter needs a stream key, the plugin:
    environment variables).
 2. Exchanges the **refresh token** for a short-lived **access token** via
    `https://oauth2.googleapis.com/token`.
-3. Lists your **active** YouTube live broadcasts (`broadcastStatus=active`).
+3. Looks for a broadcast that is live. If there is none, it takes the **upcoming**
+   broadcast whose planned start is closest to now.
 4. Reads the **bound stream** of that broadcast and returns its RTMP
    `ingestionAddress` (primary + backup) and `streamName`.
 
@@ -31,10 +32,9 @@ Those values are then handed to the encoder exactly like the `custom` plugin's
 - A **refresh token** with the `https://www.googleapis.com/auth/youtube`
   scope. The plugin stores the secret and only keeps the refresh token — the
   access token is fetched on demand for every call.
-- **An active (live) broadcast** must exist at the moment keys are requested.
-  If no broadcast is currently live, the plugin returns an error and the
-  Web Presenter falls back to its other behavior.
-- The `httpx` package must be installed (it already is in the app image).
+- A **live or upcoming broadcast** with a stream key must exist when keys are
+  requested. Otherwise the plugin returns an error.
+- The `httpx` package must be installed (it is in `requirements.txt`).
 
 ## Step 1 — Create the Google Cloud project and OAuth client
 
@@ -117,7 +117,7 @@ export YOUTUBE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
 export YOUTUBE_REFRESH_TOKEN="YOUR_REFRESH_TOKEN"
 ```
 
-Environment variables take precedence over the config file if both are set.
+The config file takes precedence if both are set.
 
 ## Step 4 — Select the plugin in the UI
 
@@ -125,8 +125,8 @@ Environment variables take precedence over the config file if both are set.
    backend depending on your deployment).
 2. Choose **YouTube Live** as the keys plugin for the presenter/role you want
    to drive.
-3. Make sure you have a **live broadcast** created in YouTube Studio
-   (the broadcast must be in the `active`/`live` state when keys are fetched).
+3. Make sure a **live or upcoming broadcast** exists in YouTube Studio. After fetching,
+   check that the app names the right one.
 
 When the Web Presenter starts a stream it will now pull the RTMP address and
 key straight from YouTube instead of from a manually maintained
@@ -138,7 +138,8 @@ key straight from YouTube instead of from a manually maintained
 | --- | --- |
 | `YouTube OAuth2 credentials not configured` | The config file is missing/empty or the env vars are unset. Check `app/backend/youtube_config.json` (or the env vars) contains all three values. |
 | `Failed to get access token: …` | Wrong client secret, or the refresh token was revoked. Re-run Step 2 to get a fresh refresh token. |
-| `No active YouTube Live broadcast found.` | No broadcast is currently live. Create and start a livestream, then retry. |
+| `No live or upcoming YouTube broadcast with a stream key found.` | Create or schedule a livestream in YouTube Studio and choose a stream key for it, then retry. |
+| Keys for the wrong broadcast | The app shows the name and planned start after fetching. Delete old planned broadcasts in YouTube Studio, or enter the key by hand. |
 | `httpx library not installed` | The backend image is missing `httpx`. Rebuild/upgrade the image; `httpx` is a normal dependency of the app. |
 | Got a refresh token once but it stopped working | Refresh tokens can be invalidated if you change the OAuth client, hit the token-count limit, or revoke access. Generate a new one. |
 | `422 (Unprocessable Content)` on `/api/wp/plugins/keys/youtube/authorize` | The handler's `request` argument must be typed as `Request`. If you see this, you are on a build before the fix — update to a version that includes it. It means the OAuth request never reached Google. |

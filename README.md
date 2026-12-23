@@ -62,7 +62,8 @@ each time the page is opened.
 
 - **Change it:** use **Change password** at the top of the page. Everyone else is logged out.
 - **Forgot it:** run `.venv/bin/python -m app.backend.auth` in the program folder, or
-  `docker exec -it hyperdeck-tools python -m app.backend.auth`.
+  `docker exec -it hyperdeck-tools python -m app.backend.auth`. With the macOS or Windows
+  download, stop the program and delete `auth.json` in its settings folder instead.
 - **Set it from outside:** set `HYPERDECK_PASSWORD`. The password can then only be changed there.
 
 For scripts, log in once and reuse the cookie:
