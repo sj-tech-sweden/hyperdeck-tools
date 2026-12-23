@@ -24,7 +24,7 @@ from app.backend.auth import OAUTH_STATE_SECONDS, AccessMiddleware, create_token
 from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
-from app.backend.paths import data_path
+from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write, restrict_data_file_permissions, setup_logging
 from app.backend.wp_audit import log_wp_apply, redact_existing_log
@@ -739,7 +739,8 @@ async def apply_event_profile_to_targets(event_id: str):
 
 YOUTUBE_CONFIG_FILE = data_path("youtube_config.json")
 
-YOUTUBE_SCOPES = "offline_access https://www.googleapis.com/auth/youtube"
+# Google issues a refresh token because of access_type=offline, not because of a scope.
+YOUTUBE_SCOPES = "https://www.googleapis.com/auth/youtube"
 
 
 def _load_youtube_config() -> dict[str, Any]:
@@ -889,7 +890,7 @@ setTimeout(function() {{ window.close(); }}, 2000);
 
 # --- Stream Key Plugins ---
 
-KEY_PLUGINS_DIR = "app/backend/plugins/keys"
+KEY_PLUGINS_DIR = program_path("backend", "plugins", "keys")
 
 
 def _read_key_plugin_manifest(plugin_name: str) -> dict[str, Any] | None:
@@ -976,7 +977,7 @@ async def fetch_stream_keys(plugin_name: str):
 
 # --- Static Frontend ---
 
-FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
+FRONTEND_DIR = program_path("frontend")
 if os.path.isdir(FRONTEND_DIR):
     from starlette.responses import FileResponse
 

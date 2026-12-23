@@ -55,3 +55,20 @@ jobs:
           docker rm -f hdt
           start
           curl -fsS -b cookies http://localhost:8008/api/config | grep -q '"global_stage":"Smoke"'
+
+  downloads:
+    name: Download (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller hyperdeck-tools.spec
+      - name: The download starts and has everything it needs
+        run: python scripts/check_download.py dist/hyperdeck-tools${{ runner.os == 'Windows' && '.exe' || '' }}

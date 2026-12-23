@@ -34,7 +34,7 @@ Those values are then handed to the encoder exactly like the `custom` plugin's
 - **An active (live) broadcast** must exist at the moment keys are requested.
   If no broadcast is currently live, the plugin returns an error and the
   Web Presenter falls back to its other behavior.
-- The `httpx` package must be installed (it already is in the app image).
+- The `httpx` package must be installed (it is in `requirements.txt`).
 
 ## Step 1 — Create the Google Cloud project and OAuth client
 
@@ -117,7 +117,7 @@ export YOUTUBE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
 export YOUTUBE_REFRESH_TOKEN="YOUR_REFRESH_TOKEN"
 ```
 
-Environment variables take precedence over the config file if both are set.
+The config file takes precedence if both are set.
 
 ## Step 4 — Select the plugin in the UI
 

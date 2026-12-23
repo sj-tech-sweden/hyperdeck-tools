@@ -18,7 +18,6 @@ import logging
 import os
 import secrets
 import time
-from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -29,13 +28,13 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import Response
 
 from app.backend.config_store import read_config, update_config
-from app.backend.paths import data_path
+from app.backend.paths import data_path, program_path
 
 logger = logging.getLogger(__name__)
 
 AUTH_FILE = data_path("auth.json")
 PASSWORD_ENV = "HYPERDECK_PASSWORD"
-LOGIN_PAGE = Path(__file__).resolve().parent.parent / "frontend" / "login.html"
+LOGIN_PAGE = program_path("frontend", "login.html")
 
 COOKIE_NAME = "hyperdeck_session"
 SESSION_SECONDS = 30 * 24 * 3600

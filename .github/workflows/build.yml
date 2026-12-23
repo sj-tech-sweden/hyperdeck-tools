@@ -70,7 +70,10 @@ jobs:
       - run: pip install -r requirements.txt pyinstaller
 
       - name: Build binary
-        run: pyinstaller --onefile --name hyperdeck-tools --add-data "app/frontend:app/frontend" --add-data "app/backend/plugins:app/backend/plugins" --add-data "app/backend/model_capability_profiles.json:app/backend" run.py
+        run: pyinstaller hyperdeck-tools.spec
+
+      - name: Check that it starts and has everything it needs
+        run: python scripts/check_download.py dist/hyperdeck-tools
 
       - name: Package macOS artifact
         run: |
@@ -102,7 +105,10 @@ jobs:
       - run: pip install -r requirements.txt pyinstaller
 
       - name: Build binary
-        run: pyinstaller --onefile --name hyperdeck-tools.exe --add-data "app/frontend;app/frontend" --add-data "app/backend/plugins;app/backend/plugins" --add-data "app/backend/model_capability_profiles.json;app/backend" run.py
+        run: pyinstaller hyperdeck-tools.spec
+
+      - name: Check that it starts and has everything it needs
+        run: python scripts/check_download.py dist/hyperdeck-tools.exe
 
       - name: Upload to release
         uses: softprops/action-gh-release@v3

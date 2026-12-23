@@ -8,11 +8,11 @@ import re
 import threading
 from typing import Any
 
-from app.backend.paths import data_path
+from app.backend.paths import data_path, program_path
 
 logger = logging.getLogger(__name__)
 
-STORAGE_PLUGINS_DIR = "app/backend/plugins/storage"
+STORAGE_PLUGINS_DIR = program_path("backend", "plugins", "storage")
 CONFIG_FILE = data_path("config.json")
 
 _storage_plugin_cache: dict[str, Any] = {}

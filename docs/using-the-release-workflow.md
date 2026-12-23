@@ -154,22 +154,23 @@ The macOS asset is a `.zip` named `hyperdeck-tools-macos-<arch>.zip` (e.g.
    hyperdeck-tools.exe
    ```
 
-### Configuring Binaries
+Windows may warn that the publisher is unknown, because the program is not signed.
+Choose **More info**, then **Run anyway**.
 
-Pass environment variables before the command:
+### Using It
 
-```bash
-HYPERDECK_PORT=9000 ./hyperdeck-tools
-```
+The program runs both services. Keep its window open, and open `http://localhost:8008`
+for HyperDecks or `http://localhost:8009` for Web Presenters. Press Ctrl+C to stop.
 
-Or on Windows:
+Settings are kept outside the program, so a newer download uses the same ones:
 
-```
-set HYPERDECK_PORT=9000
-hyperdeck-tools.exe
-```
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/HyperDeck Tools` |
+| Windows | `%LOCALAPPDATA%\HyperDeck Tools` |
 
-The binary looks for `config.yaml` in the current working directory. Place it next to the executable or run from the project root.
+Set `HYPERDECK_DATA_DIR` to use another folder. The
+[README](../README.md#environment-variables) lists the other environment variables.
 
 ## Versioning
 
@@ -197,9 +198,8 @@ The `latest` tag always points to the most recent release.
   ```bash
   xattr -d com.apple.quarantine ./hyperdeck-tools-macos-<arch>
   ```
-  ```
 
-### Binary can't find config.yaml
+### Forgotten password
 
-- Place `config.yaml` in the same directory as the binary
-- Or pass the full path via environment variable (not yet supported — use the working directory approach)
+Stop the program, delete `auth.json` in the settings folder, and start it again to
+choose a new password.
