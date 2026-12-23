@@ -282,3 +282,7 @@ Example schedule event row:
   }
 }
 ```
+
+## License
+
+[MIT](LICENSE)
