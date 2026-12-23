@@ -5,44 +5,6 @@
 @import "@sj-tech-sweden/ui/icons.css" layer(components);
 @source "../app/frontend/*.{html,js}";
 
-/* The light theme below, --color-scrim and .icon-theme are only here until the shared package has them. */
-@theme {
-  /* Behind an open dialog, the same in both themes */
-  --color-scrim: #0c1114;
-}
-
-/* Light theme. The page asks for it with data-theme="light" on <html> (see preferences.js). The
-   steps keep their role: 100 is the strongest text and 950 the page behind the panels. */
-:root[data-theme="light"] {
-  --color-slate-100: #111827; /* --ec-text */
-  --color-slate-200: #1f2b2b;
-  --color-slate-300: #2f3a3a; /* --ec-drawer-text */
-  --color-slate-400: #475652;
-  --color-slate-500: #586863;
-  --color-slate-600: #93a39b;
-  --color-slate-700: #cbd8d0;
-  --color-slate-800: #dce6df;
-  --color-slate-900: #ffffff; /* --ec-surface */
-  --color-slate-950: #f3f9f3; /* --ec-bg */
-
-  --color-brand-300: #1f5829;
-  --color-brand-400: #29713a;
-  --color-brand-950: #bfe3c8;
-  --color-emerald-300: #23612d;
-  --color-emerald-400: #29713a;
-
-  --color-amber-300: #744800;
-  --color-amber-400: #805000;
-
-  --color-red-300: #9c2323;
-  --color-red-900: #fbdcdc;
-  --color-rose-200: #7f1d1d;
-  --color-rose-300: #9c2323;
-  --color-rose-400: #b02c2c;
-  --color-rose-500: #c23a3a;
-  --color-rose-950: #fbdcdc;
-}
-
 @font-face {
   font-family: "Raleway";
   src: url("/fonts/raleway-latin.woff2") format("woff2");
@@ -94,8 +56,6 @@
 
   .schedule-row-item.drag-over { border-color: var(--color-brand-400) !important; background: --alpha(var(--color-brand-400) / 10%) !important; }
   .grid-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }
-
-  .icon-theme { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm1-17.93c3.94.49 7 3.85 7 7.93s-3.05 7.44-7 7.93V4.07z'/%3E%3C/svg%3E"); }
 }
 
 /* Outside the layers, so that it also applies where a class removes the outline. */
