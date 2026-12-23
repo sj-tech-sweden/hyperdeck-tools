@@ -1,0 +1,12 @@
+{
+  "name": "hyperdeck-tools-styles",
+  "description": "Builds the page's CSS. The app itself does not need Node.js.",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss --input styles/tailwind.css --output app/frontend/app.css --minify"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

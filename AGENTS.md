@@ -104,4 +104,6 @@ off the asset build.
 - Run the project's lint and tests before considering a change done:
   - `ruff check app/ tests/`
   - `pytest -q`
+  - After changing CSS classes in `app/frontend/`: `npm ci && npm run build:css`, and
+    commit `app/frontend/app.css`. The page may not load anything from the internet.
 - Don't commit unless asked.

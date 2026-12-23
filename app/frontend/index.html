@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HyperDeck Automation Center</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="/app.css">
     <style>
         .tab-btn { padding: 8px 16px; font-size: 14px; font-weight: 500; color: #94a3b8; border-bottom: 2px solid transparent; transition: all 0.15s; cursor: pointer; }
         .tab-btn:hover { color: #e2e8f0; }
@@ -59,8 +59,10 @@
         <nav id="app-tabs" class="flex gap-1 border-b border-slate-800 mb-6 -mx-4 px-4">
             <button onclick="switchAppTab('hyperdeck')" id="tab-hyperdeck" class="tab-btn active">HyperDeck</button>
             <button onclick="switchAppTab('webpresenter')" id="tab-webpresenter" class="tab-btn">Web Presenter</button>
-            <button id="btn-change-password" onclick="openPasswordModal()" class="tab-btn ml-auto">Change password</button>
-            <button onclick="logOut()" class="tab-btn">Log out</button>
+            <div class="ml-auto flex gap-1">
+                <button id="btn-change-password" onclick="openPasswordModal()" class="tab-btn">Change password</button>
+                <button onclick="logOut()" class="tab-btn">Log out</button>
+            </div>
         </nav>
 
         <!-- HyperDeck Tab Panel -->
