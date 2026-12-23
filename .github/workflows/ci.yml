@@ -75,7 +75,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # GitHub often has no free macOS machine, so only the release pull request
+        # waits for one. build.yml checks both downloads again when publishing.
+        os: ${{ fromJSON(startsWith(github.head_ref, 'release-please--') && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
