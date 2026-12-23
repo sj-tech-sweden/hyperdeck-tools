@@ -172,6 +172,12 @@ class TestDedupeFilenameForDestinations:
         result = _dedupe_filename_for_destinations([str(tmp_path)], "")
         assert result == "capture.mov"
 
-    def test_path_stripped(self, tmp_path):
-        result = _dedupe_filename_for_destinations([str(tmp_path)], "/some/path/file.mov")
-        assert result == "file.mov"
+    def test_path_stays_below_the_destination(self, tmp_path):
+        for requested in ("/some/path/file.mov", "../some/./path/file.mov", "..\\some\\path\\file.mov"):
+            assert _dedupe_filename_for_destinations([str(tmp_path)], requested) == "some/path/file.mov"
+
+    def test_collision_in_a_subfolder(self, tmp_path):
+        (tmp_path / "2026-12-24").mkdir()
+        (tmp_path / "2026-12-24" / "a.mov").touch()
+        result = _dedupe_filename_for_destinations([str(tmp_path)], "2026-12-24/a.mov")
+        assert result == "2026-12-24/a_2.mov"

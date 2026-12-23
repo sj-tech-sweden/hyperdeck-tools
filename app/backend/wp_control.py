@@ -8,6 +8,8 @@ terminated by an empty line. Responses include an ACK/NAK byte followed by data 
 import asyncio
 from typing import Any
 
+from app.backend.config_store import configured_port
+
 WP_PORT = 9977
 COMMAND_TIMEOUT = 5.0
 
@@ -20,14 +22,17 @@ def _sanitize_wp_value(value: str) -> str:
 async def send_wp_command(
     host: str,
     command: str,
-    port: int = WP_PORT,
+    port: int | None = None,
     timeout: float = COMMAND_TIMEOUT,
 ) -> str:
     """Send a command to a Web Presenter and return the raw response text.
 
     Opens a fresh TCP connection, reads and discards the protocol preamble,
     sends the command, reads the response, and closes the connection.
+    Without *port*, the port saved for this device is used.
     """
+    if port is None:
+        port = configured_port("webpresenters", host, WP_PORT)
     reader, writer = await asyncio.wait_for(
         asyncio.open_connection(host, port),
         timeout=timeout,
@@ -101,7 +106,7 @@ def is_stream_live(status: Any) -> bool:
     return str(status or "").strip().lower() in _LIVE_STREAM_STATES
 
 
-async def get_stream_state(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_stream_state(host: str, port: int | None = None) -> dict[str, Any]:
     """Query the current stream state from a Web Presenter."""
     raw = await send_wp_command(host, "STREAM STATE:", port=port)
     parsed = parse_wp_response(raw)
@@ -114,19 +119,19 @@ async def get_stream_state(host: str, port: int = WP_PORT) -> dict[str, Any]:
     }
 
 
-async def get_stream_settings(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_stream_settings(host: str, port: int | None = None) -> dict[str, Any]:
     """Query the current stream settings from a Web Presenter."""
     raw = await send_wp_command(host, "STREAM SETTINGS:", port=port)
     return parse_wp_response(raw)
 
 
-async def get_network(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_network(host: str, port: int | None = None) -> dict[str, Any]:
     """Query network configuration from a Web Presenter."""
     raw = await send_wp_command(host, "NETWORK:", port=port)
     return parse_wp_response(raw)
 
 
-async def get_wp_block(host: str, header: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_wp_block(host: str, header: str, port: int | None = None) -> dict[str, Any]:
     """Query a protocol block (e.g. 'AUDIO SETTINGS:') and parse the response."""
     raw = await send_wp_command(host, header, port=port)
     return parse_wp_response(raw)
@@ -136,7 +141,7 @@ async def set_wp_block(
     host: str,
     header: str,
     settings: dict[str, str],
-    port: int = WP_PORT,
+    port: int | None = None,
 ) -> bool:
     """Set key/value pairs within a protocol block and return success."""
     lines = [header.rstrip(":")]
@@ -149,7 +154,7 @@ async def set_wp_block(
     return is_wp_success(raw)
 
 
-async def get_network_interfaces(host: str, port: int = WP_PORT) -> list[dict[str, Any]]:
+async def get_network_interfaces(host: str, port: int | None = None) -> list[dict[str, Any]]:
     """Query all network interface blocks (NETWORK INTERFACE 0..n)."""
     net = await get_network(host, port=port)
     try:
@@ -164,59 +169,59 @@ async def get_network_interfaces(host: str, port: int = WP_PORT) -> list[dict[st
     return interfaces
 
 
-async def get_audio_settings(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_audio_settings(host: str, port: int | None = None) -> dict[str, Any]:
     """Query monitor/audio settings from a Web Presenter."""
     return await get_wp_block(host, "AUDIO SETTINGS:", port=port)
 
 
-async def get_ui_settings(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_ui_settings(host: str, port: int | None = None) -> dict[str, Any]:
     """Query UI settings (locale, audio meter type) from a Web Presenter."""
     return await get_wp_block(host, "UI SETTINGS:", port=port)
 
 
 async def set_audio_settings(
-    host: str, settings: dict[str, str], port: int = WP_PORT
+    host: str, settings: dict[str, str], port: int | None = None
 ) -> bool:
     return await set_wp_block(host, "AUDIO SETTINGS:", settings, port=port)
 
 
 async def set_ui_settings(
-    host: str, settings: dict[str, str], port: int = WP_PORT
+    host: str, settings: dict[str, str], port: int | None = None
 ) -> bool:
     return await set_wp_block(host, "UI SETTINGS:", settings, port=port)
 
 
 async def set_network_interface(
-    host: str, index: int, settings: dict[str, str], port: int = WP_PORT
+    host: str, index: int, settings: dict[str, str], port: int | None = None
 ) -> bool:
     return await set_wp_block(host, f"NETWORK INTERFACE {index}:", settings, port=port)
 
 
 async def set_device_label(
-    host: str, label: str, port: int = WP_PORT
+    host: str, label: str, port: int | None = None
 ) -> bool:
     return await set_wp_block(host, "IDENTITY:", {"Label": label}, port=port)
 
 
-async def get_identity(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_identity(host: str, port: int | None = None) -> dict[str, Any]:
     """Query device identity (model, label, unique ID)."""
     raw = await send_wp_command(host, "IDENTITY:", port=port)
     return parse_wp_response(raw)
 
 
-async def get_version(host: str, port: int = WP_PORT) -> dict[str, Any]:
+async def get_version(host: str, port: int | None = None) -> dict[str, Any]:
     """Query device firmware version."""
     raw = await send_wp_command(host, "VERSION:", port=port)
     return parse_wp_response(raw)
 
 
-async def start_stream(host: str, port: int = WP_PORT) -> bool:
+async def start_stream(host: str, port: int | None = None) -> bool:
     """Send start stream command."""
     raw = await send_wp_command(host, "STREAM STATE:\r\nAction: Start", port=port)
     return is_wp_success(raw)
 
 
-async def stop_stream(host: str, port: int = WP_PORT) -> bool:
+async def stop_stream(host: str, port: int | None = None) -> bool:
     """Send stop stream command."""
     raw = await send_wp_command(host, "STREAM STATE:\r\nAction: Stop", port=port)
     return is_wp_success(raw)
@@ -225,7 +230,7 @@ async def stop_stream(host: str, port: int = WP_PORT) -> bool:
 async def set_stream_settings(
     host: str,
     settings: dict[str, str],
-    port: int = WP_PORT,
+    port: int | None = None,
 ) -> bool:
     """Update stream settings on a Web Presenter.
 
@@ -244,13 +249,13 @@ async def set_stream_settings(
     return is_wp_success(raw)
 
 
-async def reboot_device(host: str, port: int = WP_PORT) -> bool:
+async def reboot_device(host: str, port: int | None = None) -> bool:
     """Reboot a Web Presenter device."""
     raw = await send_wp_command(host, "SHUTDOWN:\r\nAction: Reboot", port=port)
     return is_wp_success(raw)
 
 
-async def check_connectivity(host: str, port: int = WP_PORT, timeout: float = 2.0) -> bool:
+async def check_connectivity(host: str, port: int | None = None, timeout: float = 2.0) -> bool:
     """Quick connectivity check — opens TCP and reads preamble."""
     try:
         reader, writer = await asyncio.wait_for(

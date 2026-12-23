@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from app.backend.paths import data_path
 from app.backend.utils import atomic_json_write
 
 _thread_lock = threading.Lock()
@@ -78,3 +79,23 @@ def update_config(
         config = normalize(config)
         atomic_json_write(path, config)
         return config
+
+
+def split_host_port(value: Any, default_port: int) -> tuple[str, int]:
+    """Read a saved device address: an IP address, or ``{"ip": ..., "port": ...}``."""
+    if isinstance(value, dict):
+        return str(value.get("ip") or "").strip(), int(value.get("port") or default_port)
+    return str(value or "").strip(), default_port
+
+
+def configured_port(section: str, host: str, default_port: int) -> int:
+    """Return the control port saved for *host*, or the default for devices that are not saved."""
+    try:
+        devices = read_config(data_path("config.json")).get(section)
+    except ConfigUnreadableError:
+        return default_port
+    for value in (devices if isinstance(devices, dict) else {}).values():
+        saved_host, port = split_host_port(value, default_port)
+        if saved_host == str(host).strip():
+            return port
+    return default_port

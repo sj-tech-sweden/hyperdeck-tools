@@ -218,6 +218,21 @@ def _parse_wp_host_port(host_value: Any) -> tuple[str, int]:
     return str(host_value), WP_PORT
 
 
+def _srt_endpoint(stream_config: dict[str, Any], side: str) -> tuple[str, str]:
+    """Return the SRT address and passphrase for the primary or backup side.
+
+    Schedule events keep them in the same fields as an RTMP address and key.
+    """
+    url = str(stream_config.get(f"srt_{side}") or "").strip()
+    if url:
+        key = "srt_passphrase" if side == "primary" else "srt_backup_passphrase"
+        return url, str(stream_config.get(key) or "")
+    url = str(stream_config.get(f"{side}_url") or "").strip()
+    if url.lower().startswith("srt://"):
+        return url, str(stream_config.get(f"{side}_key") or "")
+    return "", ""
+
+
 def build_wp_device_settings(device: dict[str, Any], stream_config: dict[str, Any]) -> dict[str, str]:
     """Build the device-facing STREAM SETTINGS payload for one presenter.
 
@@ -240,18 +255,15 @@ def build_wp_device_settings(device: dict[str, Any], stream_config: dict[str, An
     role = str(device.get("role") or "").strip().lower()
 
     if protocol == "srt":
+        url, passphrase = _srt_endpoint(stream_config, "backup" if role == "backup" else "primary")
+        if not url:
+            # Without an address the device would keep streaming to its old one.
+            return {}
         settings["Current Server"] = "Custom"
         settings["Current Platform"] = "Custom URL H.264"
-        if role == "backup":
-            if stream_config.get("srt_backup"):
-                settings["Current URL"] = str(stream_config["srt_backup"])
-            if stream_config.get("srt_backup_passphrase"):
-                settings["Password"] = str(stream_config["srt_backup_passphrase"])
-        else:
-            if stream_config.get("srt_primary"):
-                settings["Current URL"] = str(stream_config["srt_primary"])
-            if stream_config.get("srt_passphrase"):
-                settings["Password"] = str(stream_config["srt_passphrase"])
+        settings["Current URL"] = url
+        if passphrase:
+            settings["Password"] = passphrase
     else:
         is_custom = platform in ("Custom", "Custom URL H.264")
         if role == "backup":
@@ -372,7 +384,9 @@ async def apply_settings_to_targets(
         host = device["host"]
         device_settings = build_wp_device_settings(device, settings)
         if not device_settings:
-            results.append({"host": host, "name": device["name"], "status": "skipped", "reason": "empty settings"})
+            results.append({
+                "host": host, "name": device["name"], "status": "skipped", "reason": "no address for this role",
+            })
             continue
         state = global_presenter_state_cache.get(host, {})
         if state.get("connected") and _is_live(state):

@@ -6,12 +6,13 @@ import logging
 import os
 import re
 import shutil
+import string
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
+from app.backend.hyperdeck_control import parse_deck_host_port, parse_hyperdeck_response, send_hyperdeck_command
 from app.backend.paths import data_path
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,37 @@ def _resolve_deck_stage(config: dict[str, Any], deck_name: str) -> str:
     return str(config.get("global_stage", "")).strip()
 
 
+FILENAME_TOKENS = frozenset({
+    "deck_name", "stage", "slot_id", "planned_title", "original_base", "ext",
+    "year", "month", "day", "hour", "minute", "second", "weekday_sv3",
+})
+
+
+def filename_template_error(template: str) -> str:
+    """Return why a naming template cannot be used, or an empty string."""
+    try:
+        used = {name for _text, name, _spec, _conversion in string.Formatter().parse(template) if name is not None}
+        unknown = sorted(used - FILENAME_TOKENS)
+        if unknown:
+            names = ", ".join(f"{{{name}}}" for name in unknown)
+            return f"The naming template uses unknown tokens: {names}"
+        template.format(**dict.fromkeys(FILENAME_TOKENS, "1"))
+    except (ValueError, IndexError, KeyError) as exc:
+        return f"The naming template cannot be read: {exc}"
+    return ""
+
+
+def _filename_safe(value: str) -> str:
+    """Make a title or name usable in a filename. A slash would otherwise start a folder."""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", value).replace(" ", "_")
+
+
+def _relative_path(name: str) -> str:
+    """Return *name* as a path that stays below the destination folder."""
+    parts = [part.strip() for part in str(name or "").replace("\\", "/").split("/")]
+    return "/".join(part for part in parts if part not in ("", ".", ".."))
+
+
 def generate_target_filename(
     deck_name: str,
     template: str,
@@ -124,7 +156,7 @@ def generate_target_filename(
     started_at: datetime.datetime | None = None,
 ) -> str:
     now = started_at or datetime.datetime.now()
-    safe_deck_name = deck_name.replace(" ", "_")
+    safe_deck_name = _filename_safe(deck_name)
     title_context = get_live_event_title()
 
     # Smart fallback: no event context -> timestamp + deck.
@@ -133,9 +165,9 @@ def generate_target_filename(
 
     tokens = {
         "deck_name": safe_deck_name,
-        "stage": stage.replace(" ", "_") if stage else "",
+        "stage": _filename_safe(stage) if stage else "",
         "slot_id": str(slot_id),
-        "planned_title": title_context.replace(" ", "_"),
+        "planned_title": _filename_safe(title_context),
         "original_base": original_base,
         "ext": ext or ".mov",
         "year": now.strftime("%Y"),
@@ -151,20 +183,18 @@ def generate_target_filename(
         # Guard against templates like "... .{ext}" when ext already contains a leading dot.
         while ".." in rendered:
             rendered = rendered.replace("..", ".")
-        return rendered
+        return _relative_path(rendered)
     except Exception:
         return f"{now.strftime('%Y%m%d_%H%M')}_{safe_deck_name}{ext or '.mov'}"
 
 
 def _dedupe_filename_for_destinations(destinations: list[str], requested_filename: str) -> str:
-    """Return a collision-safe filename by appending _2, _3, ... before extension."""
-    clean = os.path.basename(str(requested_filename or "").strip())
-    if not clean:
-        clean = "capture.mov"
+    """Return a collision-safe filename by appending _2, _3, ... before extension.
 
+    The name may start with subfolders, which are relative to the destination.
+    """
+    clean = _relative_path(requested_filename) or "capture.mov"
     stem, suffix = os.path.splitext(clean)
-    if not stem:
-        stem = "capture"
 
     def _exists_anywhere(candidate: str) -> bool:
         if candidate in _reserved_filenames:
@@ -344,6 +374,13 @@ def _check_destination(dest: str, needed: int | None) -> None:
         raise OSError("not enough free space")
 
 
+def _make_subfolder(dest: str, local_filename: str) -> None:
+    """Create the folders that a naming template adds below an existing destination."""
+    subfolder = os.path.dirname(local_filename)
+    if subfolder:
+        os.makedirs(os.path.join(dest, subfolder), exist_ok=True)
+
+
 def _remove_quietly(path: str) -> None:
     try:
         os.unlink(path)
@@ -355,11 +392,13 @@ def _has_complete_file(path: str, size: int | None) -> bool:
     return size is not None and os.path.isfile(path) and os.path.getsize(path) == size
 
 
-def _copy_verified(source: str, target: str) -> None:
+def _copy_verified(source: str, dest: str, local_filename: str) -> None:
+    target = os.path.join(dest, local_filename)
     size = os.path.getsize(source)
     if _has_complete_file(target, size):
         return
-    _check_destination(os.path.dirname(target), size)
+    _check_destination(dest, size)
+    _make_subfolder(dest, local_filename)
     partial = target + PARTIAL_SUFFIX
     try:
         shutil.copy2(source, partial)
@@ -444,6 +483,7 @@ def _download_and_distribute_sync(
             if not _has_complete_file(target, size):
                 _emit_progress(0, size or 0, started)
                 try:
+                    _make_subfolder(dest, local_filename)
                     _download_verified(
                         ftp, remote_filename, size, target,
                         lambda done: _emit_progress(done, size or 0, started),
@@ -474,7 +514,7 @@ def _download_and_distribute_sync(
             if dest in result.completed:
                 continue
             try:
-                _copy_verified(source, os.path.join(dest, local_filename))
+                _copy_verified(source, dest, local_filename)
                 result.completed.append(dest)
                 result.failed.pop(dest, None)
             except Exception as exc:
@@ -489,6 +529,7 @@ def _download_and_distribute_sync(
 
 
 def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, Any]]:
+    """List the video files in a slot. Raises when the deck cannot be reached."""
     recordings: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -519,9 +560,8 @@ def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, An
 
             recordings.append({"name": name, "size": size, "modified": ""})
 
-    ftp = None
+    ftp = ftplib.FTP(host, timeout=15)
     try:
-        ftp = ftplib.FTP(host, timeout=15)
         ftp.login()
 
         # Some models expose files in /<slot>, others in root.
@@ -535,14 +575,8 @@ def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, An
                 _collect_from_current_dir(ftp)
             except Exception:
                 continue
-    except Exception:
-        return []
     finally:
-        if ftp:
-            try:
-                ftp.quit()
-            except Exception:
-                pass
+        _close_ftp(ftp)
 
     recordings.sort(key=lambda item: str(item.get("name", "")).lower(), reverse=True)
     return recordings
@@ -650,6 +684,7 @@ async def _transfer_recorded_clip(
 ) -> None:
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
+        _finish_transfer(host, "Not Copied", "The recording was not copied, because no destination folder is set.")
         return
 
     latest_file = None
@@ -801,7 +836,8 @@ async def _distribute_to_storage_destinations(
         await queue.queue_transfer(
             storage_type=plugin_type,
             local_path=local_path,
-            remote_name=local_filename,
+            # Not every storage service creates folders, so keep them as part of the name.
+            remote_name=local_filename.replace("/", "_"),
             config=dest_config,
             deck_state_cache=global_deck_state_cache,
             host=host,
@@ -829,17 +865,6 @@ def _take_clip_snapshot(runtime: dict[str, Any], slot_id: str) -> dict[str, int 
 
 
 async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -> None:
-    from app.backend.hyperdeck_control import HYPERDECK_PORT, parse_deck_host_port
-
-    # Resolve port from config
-    port = HYPERDECK_PORT
-    hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
-    for deck_value in hyperdecks.values():
-        parsed_host, parsed_port = parse_deck_host_port(deck_value)
-        if parsed_host == host:
-            port = parsed_port
-            break
-
     runtime = _runtime_state.setdefault(host, {
         "was_recording": False,
         "record_started_at": None,
@@ -859,7 +884,7 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
     slot_id = "1"
 
     try:
-        response = await send_hyperdeck_command(host, "transport info", port=port)
+        response = await send_hyperdeck_command(host, "transport info")
         parsed = parse_hyperdeck_response(response)
         code = parsed.get("_code", 0)
         if _is_success_code(code):
@@ -931,11 +956,12 @@ async def _monitor_loop() -> None:
         config = _load_runtime_config()
         decks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
         if isinstance(decks, dict) and decks:
+            hosts = {str(name): parse_deck_host_port(value)[0] for name, value in decks.items()}
             await asyncio.gather(
-                *[_poll_single_deck(str(name), str(host), config) for name, host in decks.items()],
+                *[_poll_single_deck(name, host, config) for name, host in hosts.items()],
                 return_exceptions=True,
             )
-            active_hosts = {str(host) for host in decks.values()}
+            active_hosts = set(hosts.values())
             for stale_host in list(global_deck_state_cache.keys()):
                 if stale_host not in active_hosts:
                     global_deck_state_cache.pop(stale_host, None)
