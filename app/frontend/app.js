@@ -8,8 +8,9 @@ let scheduleDataCache = [];
 let currentPluginSelection = '';
 const PLUGIN_SELECTION_STORAGE_KEY = 'hyperdeck.schedulePluginSelection';
 let scheduleSaveDebounceTimer = null;
-let scheduleSaveInFlight = Promise.resolve(true);
+let scheduleSaveQueue = Promise.resolve();
 let scheduleDataLoaded = false;
+let scheduleHasUnsavedChanges = false;
 
 // --- Service Detection & API Bases ---
 const THIS_PORT = window.location.port;
@@ -488,6 +489,8 @@ function insertEventSlateTemplate(buttonEl) {
 
     const merged = { ...template, ...existing };
     setSlateMetadataInContainer(row, 'sch', merged);
+    mergeVisibleRowsIntoCache();
+    requestScheduleSaveDebounced();
 }
 
 function updateAutoModeBadge() {
@@ -518,15 +521,15 @@ function scheduleItemKey(item) {
     return `ts:${startTime}|${title}|${stage}`;
 }
 
-function scheduleApiUrls(tab = activeTab) {
-    return tab === 'webpresenter'
-        ? [() => wpFetch('/api/wp/schedule'), () => hdFetch('/api/schedule')]
-        : [() => hdFetch('/api/schedule'), () => wpFetch('/api/wp/schedule')];
+function scheduleApiRequests(tab = activeTab) {
+    const hyperdeck = options => hdFetch('/api/schedule', options);
+    const webPresenter = options => wpFetch('/api/wp/schedule', options);
+    return tab === 'webpresenter' ? [webPresenter, hyperdeck] : [hyperdeck, webPresenter];
 }
 
 async function requestScheduleApi(options = {}) {
     let lastError = new Error('No schedule service is available.');
-    for (const request of scheduleApiUrls()) {
+    for (const request of scheduleApiRequests()) {
         try {
             const response = await request(options);
             if (!response.ok) throw new Error(`Schedule API returned ${response.status}.`);
@@ -552,98 +555,118 @@ function isScheduleItemInScope(item) {
     return !!stage && stageSet.has(stage);
 }
 
-function getVisibleScheduleRowsFromDOM() {
-    const rows = [];
-    const matrixId = activeTab === 'webpresenter' ? 'wp-schedule-matrix' : 'schedule-matrix-container';
-    document.querySelectorAll(`#${matrixId} .schedule-row-item`).forEach((el, idx) => {
-        const id = el.querySelector('.sch-id')?.value.trim() || '';
-        const plannedTitle = el.querySelector('.sch-title')?.value.trim() || '';
-        const date = el.querySelector('.sch-date')?.value || '';
-        const time = el.querySelector('.sch-time')?.value || '';
-        const stage = normalizeStageName(el.querySelector('.sch-stage')?.value || '');
-        const start_time = date && time ? `${date} ${time}` : (date || time || '');
-        const domKey = decodeURIComponent(el.dataset.rowKey || '');
-        const slate_metadata = buildSlateMetadataFromContainer(el, 'sch');
+function scheduleRowKey(item) {
+    return item._row_key || scheduleItemKey(item);
+}
 
-        // Read stream settings - use closest() to find within the hidden container
-        const streamFields = el.querySelector('.sch-stream-fields');
-        const getStreamVal = (cls) => {
-            if (!streamFields) return '';
-            const input = streamFields.querySelector(cls);
-            return input ? input.value : '';
-        };
-
-        const protocol = getStreamVal('.sch-protocol') || 'rtmp';
-        const quality = getStreamVal('.sch-quality') || '';
-        const videoMode = getStreamVal('.sch-video-mode') || '';
-        const primaryUrl = getStreamVal('.sch-primary-url') || '';
-        const primaryKey = getStreamVal('.sch-primary-key') || '';
-        const backupUrl = getStreamVal('.sch-backup-url') || '';
-        const backupKey = getStreamVal('.sch-backup-key') || '';
-        const streamProfile = getStreamVal('.sch-stream-profile') || '';
-
-        let resolvedId = id;
-        if (!resolvedId && start_time) {
-            const safeTitle = (plannedTitle || `event_${idx + 1}`).replace(/\s+/g, '_').replace(/[^\w\-]/g, '').toLowerCase();
-            resolvedId = `${start_time}_${safeTitle}`;
-        }
-
-        rows.push({
-            _key: domKey,
-            _row_key: domKey || createTempRowKey(),
-            id: resolvedId,
-            planned_title: plannedTitle,
-            start_time,
-            stage,
-            slate_metadata,
-            protocol,
-            quality,
-            video_mode: videoMode,
-            primary_url: primaryUrl,
-            primary_key: primaryKey,
-            backup_url: backupUrl,
-            backup_key: backupKey,
-            stream_profile: streamProfile,
-            platform: el.dataset.platform || '',
-        });
+/** Give every schedule item its own key, also when two items share an ID. */
+function ensureScheduleRowKeys(schedule) {
+    const used = new Set(schedule.map(item => item._row_key).filter(Boolean));
+    return schedule.map(item => {
+        if (item._row_key) return item;
+        const base = scheduleItemKey(item) || createTempRowKey();
+        let key = base;
+        for (let n = 2; used.has(key); n++) key = `${base}#${n}`;
+        used.add(key);
+        return { ...item, _row_key: key };
     });
-    return rows;
+}
+
+const SCHEDULE_ROW_ACTIVE_CLASSES = ['border-brand-500/60', 'bg-brand-500/10'];
+const SCHEDULE_ROW_IDLE_CLASSES = ['border-slate-800', 'bg-slate-900'];
+const SCHEDULE_ROW_FIELDS = {
+    '.sch-id': 'id',
+    '.sch-title': 'planned_title',
+    '.sch-stage': 'stage',
+    '.sch-protocol': 'protocol',
+    '.sch-quality': 'quality',
+    '.sch-video-mode': 'video_mode',
+    '.sch-primary-url': 'primary_url',
+    '.sch-primary-key': 'primary_key',
+    '.sch-backup-url': 'backup_url',
+    '.sch-backup-key': 'backup_key',
+    '.sch-stream-profile': 'stream_profile',
+};
+
+/** Remember the shown values, so that only fields the user changes are written back. */
+function markScheduleRowSynced(rowEl) {
+    rowEl.querySelectorAll('input, select').forEach(field => { field.dataset.synced = field.value; });
+}
+
+/** Return the fields that changed in a row since the last call. */
+function takeScheduleRowEdits(rowEl) {
+    const changed = field => {
+        if (!field || field.value === field.dataset.synced) return false;
+        field.dataset.synced = field.value;
+        return true;
+    };
+
+    const edits = {};
+    Object.entries(SCHEDULE_ROW_FIELDS).forEach(([selector, name]) => {
+        const field = rowEl.querySelector(selector);
+        if (changed(field)) edits[name] = field.value.trim();
+    });
+
+    const dateEl = rowEl.querySelector('.sch-date');
+    const timeEl = rowEl.querySelector('.sch-time');
+    if ([dateEl, timeEl].filter(changed).length > 0) {
+        edits.start_time = [dateEl.value, timeEl.value].filter(Boolean).join(' ');
+    }
+
+    const slateFields = SLATE_FIELD_CONFIG.map(field => rowEl.querySelector(`.${slateFieldClassName('sch', field.key)}`));
+    if (slateFields.filter(changed).length > 0) edits.slate_metadata = buildSlateMetadataFromContainer(rowEl, 'sch');
+    return edits;
 }
 
 function mergeVisibleRowsIntoCache() {
-    const visibleRows = getVisibleScheduleRowsFromDOM();
-    if (visibleRows.length === 0) return;
-
-    const next = [...scheduleDataCache];
-    visibleRows.forEach(row => {
-        const candidate = {
-            _row_key: row._row_key,
-            id: row.id,
-            planned_title: row.planned_title,
-            start_time: row.start_time,
-            stage: row.stage,
-            slate_metadata: row.slate_metadata || {},
-            protocol: row.protocol || 'rtmp',
-            quality: row.quality || '',
-            video_mode: row.video_mode || '',
-            primary_url: row.primary_url || '',
-            primary_key: row.primary_key || '',
-            backup_url: row.backup_url || '',
-            backup_key: row.backup_key || '',
-            stream_profile: row.stream_profile || '',
-            platform: row.platform || '',
-        };
-        const rowKey = row._key || row._row_key || scheduleItemKey(candidate);
-        if (!rowKey) {
-            next.push(candidate);
-            return;
-        }
-
-        const index = next.findIndex(item => item._row_key === rowKey || scheduleItemKey(item) === rowKey);
-        if (index >= 0) next[index] = candidate;
-        else next.push(candidate);
+    const matrixId = activeTab === 'webpresenter' ? 'wp-schedule-matrix' : 'schedule-matrix-container';
+    document.querySelectorAll(`#${matrixId} .schedule-row-item`).forEach(rowEl => {
+        const rowKey = decodeURIComponent(rowEl.dataset.rowKey || '');
+        const index = scheduleDataCache.findIndex(item => scheduleRowKey(item) === rowKey);
+        if (index < 0) return;
+        const edits = takeScheduleRowEdits(rowEl);
+        if (Object.keys(edits).length === 0) return;
+        scheduleDataCache[index] = { ...scheduleDataCache[index], ...edits };
+        scheduleHasUnsavedChanges = true;
     });
-    scheduleDataCache = next;
+}
+
+/** Mark the active event in the rows, without redrawing fields someone may be typing in. */
+function updateActiveScheduleRows() {
+    document.querySelectorAll('.schedule-row-item').forEach(rowEl => {
+        const id = rowEl.querySelector('.sch-id').value.trim();
+        const isActive = !!id && id === globallyActiveEventId;
+        SCHEDULE_ROW_ACTIVE_CLASSES.forEach(name => rowEl.classList.toggle(name, isActive));
+        SCHEDULE_ROW_IDLE_CLASSES.forEach(name => rowEl.classList.toggle(name, !isActive));
+        rowEl.querySelector('.sch-live').classList.toggle('hidden', !isActive);
+    });
+}
+
+/** Show what a save changed in the rows, without redrawing them. */
+function updateScheduleRowsAfterSave() {
+    document.querySelectorAll('.schedule-row-item').forEach(rowEl => {
+        const rowKey = decodeURIComponent(rowEl.dataset.rowKey || '');
+        const item = scheduleDataCache.find(candidate => scheduleRowKey(candidate) === rowKey);
+        if (!item) return;
+        const idEl = rowEl.querySelector('.sch-id');
+        if (!idEl.value && idEl !== document.activeElement) {
+            idEl.value = item.id || '';
+            idEl.dataset.synced = idEl.value;
+        }
+        const inScope = isScheduleItemInScope(item);
+        const scopeEl = rowEl.querySelector('.sch-scope');
+        scopeEl.innerText = inScope ? 'IN SCOPE' : 'OUT OF SCOPE';
+        scopeEl.classList.toggle('text-emerald-300', inScope);
+        scopeEl.classList.toggle('text-slate-500', !inScope);
+    });
+    updateStageSuggestionUI(scheduleDataCache);
+    updateActiveScheduleRows();
+}
+
+/** Redraw the rows on the tab that is showing. */
+function renderActiveScheduleMatrix() {
+    if (activeTab === 'webpresenter') wpFilterSchedule();
+    else renderScheduleMatrix(scheduleDataCache, true);
 }
 
 function applyScheduleScopeFilter(schedule) {
@@ -765,11 +788,68 @@ function updateStageModeUI() {
     if (scheduleDataCache.length) renderScheduleMatrix(scheduleDataCache, true);
 }
 
-async function updateDashboardMetrics() {
+// --- Connection status ---
+const serviceConnected = { hyperdeck: true, webpresenter: true };
+
+function setServiceConnected(service, connected) {
+    serviceConnected[service] = connected;
+    updateConnectionBanner();
+}
+
+function updateConnectionBanner() {
+    const lost = !serviceConnected[activeTab];
+    document.getElementById('connection-banner').classList.toggle('hidden', !lost);
+    ['decks-container', 'wp-presenters-container'].forEach(id => {
+        document.getElementById(id).classList.toggle('opacity-50', lost);
+    });
+}
+
+let dashboardRefresh = null;
+let dashboardRefreshAgain = false;
+
+/** Refresh the deck cards. Calls during a refresh lead to one more, so the last state always shows. */
+function updateDashboardMetrics() {
+    if (dashboardRefresh) {
+        dashboardRefreshAgain = true;
+        return dashboardRefresh;
+    }
+    dashboardRefresh = (async () => {
+        do {
+            dashboardRefreshAgain = false;
+            await refreshDashboard();
+        } while (dashboardRefreshAgain);
+    })().finally(() => { dashboardRefresh = null; });
+    return dashboardRefresh;
+}
+
+/** Replace only the cards that changed, and never a card while one of its buttons is pressed. */
+function renderDeckCards(container, cards) {
+    if (container.children.length !== cards.length || !container.querySelector('[data-deck-card]')) {
+        container.innerHTML = cards.map(() => '<div data-deck-card></div>').join('');
+    }
+    cards.forEach((html, idx) => {
+        const slot = container.children[idx];
+        if (slot.renderedHtml === html || slot.matches(':active')) return;
+        const focused = Array.from(slot.querySelectorAll('button')).indexOf(document.activeElement);
+        slot.innerHTML = html;
+        slot.renderedHtml = html;
+        if (focused >= 0) slot.querySelectorAll('button')[focused]?.focus({ preventScroll: true });
+    });
+}
+
+async function refreshDashboard() {
+    let state;
     try {
-        const res = await hdFetch('/api/state');
-        if (!res.ok) return;
-        const state = await res.json();
+        const res = await hdFetch('/api/state', { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`State request returned ${res.status}.`);
+        state = await res.json();
+    } catch (_) {
+        setServiceConnected('hyperdeck', false);
+        return;
+    }
+    setServiceConnected('hyperdeck', true);
+
+    try {
         const container = document.getElementById('decks-container');
 
         // Keep the staging HUD aligned with backend auto-selected active context.
@@ -782,7 +862,7 @@ async function updateDashboardMetrics() {
                 if (nextId !== globallyActiveEventId) {
                     globallyActiveEventId = nextId;
                     updateLiveStagingHUD(nextId, nextTitle);
-                    if (scheduleDataCache.length) renderScheduleMatrix(scheduleDataCache, true);
+                    updateActiveScheduleRows();
                 } else {
                     updateLiveStagingHUD(nextId, nextTitle);
                 }
@@ -796,7 +876,7 @@ async function updateDashboardMetrics() {
             return;
         }
 
-        let html = '';
+        const cards = [];
         let allRecording = true;
         let anyRecording = false;
         for (const [ip, item] of Object.entries(state)) {
@@ -822,7 +902,7 @@ async function updateDashboardMetrics() {
             const playbackScheduleState = String(playbackSchedule.state || 'idle');
             const playbackScheduleAt = playbackSchedule.play_at ? new Date(playbackSchedule.play_at).toLocaleString() : '';
             
-            html += `
+            cards.push(`
             <div class="rounded-lg border border-slate-800 bg-slate-900 p-5 shadow-sm">
                 <div class="flex items-center justify-between mb-4">
                     <div>
@@ -879,9 +959,9 @@ async function updateDashboardMetrics() {
                         <span class="icon icon-settings" aria-hidden="true"></span>
                     </button>
                 </div>
-            </div>`;
+            </div>`);
         }
-        container.innerHTML = html;
+        renderDeckCards(container, cards);
 
         const recordAllBtn = document.getElementById('btn-record-all');
         if (recordAllBtn) {
@@ -1582,21 +1662,8 @@ async function selectActiveEventContext(id, plannedTitle) {
             globallyActiveEventId = id;
             updateLiveStagingHUD(id, plannedTitle);
             
-            // Re-render list to shift row borders and 'LIVE' badges correctly
-            const currentItems = [];
-            document.querySelectorAll('.schedule-row-item').forEach(el => {
-                const schId = el.querySelector('.sch-id').value;
-                const schTitle = el.querySelector('.sch-title').value;
-                const schDate = el.querySelector('.sch-date')?.value || '';
-                const schTime = el.querySelector('.sch-time')?.value || '';
-                const schStage = el.querySelector('.sch-stage')?.value || '';
-                const schSlateMetadata = buildSlateMetadataFromContainer(el, 'sch');
-                const schStart = schDate && schTime ? `${schDate} ${schTime}` : '';
-                if (schId || schTitle || schStart) {
-                    currentItems.push({ id: schId, planned_title: schTitle, start_time: schStart, stage: schStage, slate_metadata: schSlateMetadata });
-                }
-            });
-            renderScheduleMatrix(currentItems);
+            updateActiveScheduleRows();
+            wpUpdateStagedEventHud();
         }
     } catch(e) { console.error("Could not alter active operational tracking channel: ", e); }
 }
@@ -1611,12 +1678,12 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
     const stage = normalizeStageName(item.stage);
     const slateMetadata = item.slate_metadata || {};
     const inScope = isScheduleItemInScope(item);
-    const stableRowKey = item._row_key || scheduleItemKey(item) || createTempRowKey();
+    const stableRowKey = scheduleRowKey(item) || createTempRowKey();
     const rowKey = encodeURIComponent(stableRowKey);
 
     const div = document.createElement('div');
     const isActive = item.id && item.id === globallyActiveEventId;
-    div.className = `schedule-row-item rounded border px-2.5 py-2.5 ${isActive ? 'border-brand-500/60 bg-brand-500/10' : 'border-slate-800 bg-slate-900'}`;
+    div.className = `schedule-row-item rounded border px-2.5 py-2.5 ${(isActive ? SCHEDULE_ROW_ACTIVE_CLASSES : SCHEDULE_ROW_IDLE_CLASSES).join(' ')}`;
     div.dataset.rowKey = rowKey;
     div.dataset.platform = item.platform || '';
     div.draggable = true;
@@ -1625,11 +1692,11 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
             <div class="col-span-1 flex items-center justify-center cursor-grab active:cursor-grabbing text-slate-600 hover:text-slate-400 drag-handle" title="Drag to reorder">⠿</div>
             <label class="col-span-3 text-[10px] text-slate-400 space-y-1">
                 <span class="block">Event ID ${hintBadge('Optional. Auto-generated on save if blank.')}</span>
-                <input type="text" title="Optional. Auto-generated on save if blank." placeholder="event_001" value="${item.id || ''}" class="sch-id block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
+                <input type="text" title="Optional. Auto-generated on save if blank." placeholder="event_001" value="${escAttr(item.id)}" class="sch-id block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
             </label>
             <label class="col-span-7 text-[10px] text-slate-400 space-y-1">
                 <span class="block">Planned Title ${hintBadge('Human-readable event name used for matching and filename tokens.')}</span>
-                <input type="text" title="Human-readable event name used for matching and filename tokens." placeholder="Evening Service" value="${item.planned_title || ''}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
+                <input type="text" title="Human-readable event name used for matching and filename tokens." placeholder="Evening Service" value="${escAttr(item.planned_title)}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
             </label>
             <button onclick="deleteScheduleRow(this)" class="col-span-1 self-center mt-4 text-rose-400/90 hover:text-rose-300 text-[12px] px-1 cursor-pointer" title="Delete this metadata row"><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
@@ -1650,7 +1717,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
             </label>
             <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
                 <span class="block">Stage ${hintBadge('Optional. Leave blank to match regardless of stage.')}</span>
-                <input type="text" list="cfg-stage-options" title="Optional. Leave blank to match regardless of stage." placeholder="Main Stage" value="${stage}" class="sch-stage block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
+                <input type="text" list="cfg-stage-options" title="Optional. Leave blank to match regardless of stage." placeholder="Main Stage" value="${escAttr(stage)}" class="sch-stage block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
             </label>
         </div>
         <div class="mt-2">
@@ -1696,7 +1763,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
             </div>
         </div>
         <div class="mt-2 flex items-center gap-1.5">
-            <span class="text-[10px] ${inScope ? 'text-emerald-300' : 'text-slate-500'}">${inScope ? 'IN SCOPE' : 'OUT OF SCOPE'}</span>
+            <span class="sch-scope text-[10px] ${inScope ? 'text-emerald-300' : 'text-slate-500'}">${inScope ? 'IN SCOPE' : 'OUT OF SCOPE'}</span>
         </div>
         <div class="mt-1.5 wp-stream-toggle" style="display:none">
             <button type="button" onclick="toggleEventStreamFields(this)" class="text-[10px] text-slate-400 hover:text-slate-200 font-medium cursor-pointer">Stream Settings</button>
@@ -1775,9 +1842,10 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                 <button onclick="selectActiveFromRow(this)" class="text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Set Active</button>
                 <button onclick="wpPushEventToDevices(this)" class="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer">Push</button>
             </div>
-            ${isActive ? '<span class="rounded bg-brand-600/30 px-1.5 py-0.5 text-brand-300">LIVE</span>' : ''}
+            <span class="sch-live rounded bg-brand-600/30 px-1.5 py-0.5 text-brand-300 ${isActive ? '' : 'hidden'}">LIVE</span>
         </div>
     `;
+    markScheduleRowSynced(div);
     return div;
 }
 
@@ -1786,23 +1854,11 @@ async function deleteScheduleRow(buttonEl) {
     if (!row) return;
 
     const rowKey = decodeURIComponent(row.dataset.rowKey || '');
-    const id = row.querySelector('.sch-id')?.value.trim() || '';
-    const plannedTitle = row.querySelector('.sch-title')?.value.trim() || '';
-    const date = row.querySelector('.sch-date')?.value || '';
-    const time = row.querySelector('.sch-time')?.value || '';
-    const stage = normalizeStageName(row.querySelector('.sch-stage')?.value || '');
-    const start_time = date && time ? `${date} ${time}` : '';
-    const fallbackKey = scheduleItemKey({ id, planned_title: plannedTitle, start_time, stage });
-
-    scheduleDataCache = scheduleDataCache.filter(item => {
-        const itemKey = item._row_key || scheduleItemKey(item);
-        if (rowKey && itemKey === rowKey) return false;
-        if (!rowKey && fallbackKey && itemKey === fallbackKey) return false;
-        return true;
-    });
-
-    row.remove();
-    await saveScheduleFromMatrix();
+    mergeVisibleRowsIntoCache();
+    scheduleDataCache = scheduleDataCache.filter(item => scheduleRowKey(item) !== rowKey);
+    scheduleHasUnsavedChanges = true;
+    renderActiveScheduleMatrix();
+    await saveScheduleNow();
 }
 
 function renderScheduleMatrix(schedule = [], preserveCache = false) {
@@ -1810,8 +1866,11 @@ function renderScheduleMatrix(schedule = [], preserveCache = false) {
     container.innerHTML = '';
 
     if (!preserveCache) {
-        scheduleDataCache = Array.isArray(schedule) ? schedule.map(item => ({ ...item })) : [];
+        scheduleDataLoaded = Array.isArray(schedule);
+        scheduleDataCache = scheduleDataLoaded ? schedule.map(item => ({ ...item })) : [];
+        scheduleHasUnsavedChanges = false;
     }
+    scheduleDataCache = ensureScheduleRowKeys(scheduleDataCache);
 
     const fullSchedule = scheduleDataCache;
     const filteredSchedule = applyScheduleScopeFilter(fullSchedule);
@@ -1843,65 +1902,72 @@ function renderScheduleMatrix(schedule = [], preserveCache = false) {
     }
 }
 
-async function saveScheduleFromMatrix() {
-    mergeVisibleRowsIntoCache();
-    const syncStatus = document.getElementById('plugin-sync-status');
-
-    const normalizedRows = scheduleDataCache
-        .map((row, idx) => {
-            const plannedTitle = (row.planned_title || '').trim();
-            const start_time = (row.start_time || '').trim();
-            const stage = normalizeStageName(row.stage);
-            const slate_metadata = (row.slate_metadata && typeof row.slate_metadata === 'object' && !Array.isArray(row.slate_metadata))
-                ? row.slate_metadata
-                : {};
-            let id = (row.id || '').trim();
-            const stableKey = (row._row_key || row._key || scheduleItemKey(row) || createTempRowKey()).toString();
-
-            if (!id && start_time) {
-                const safeTitle = (plannedTitle || `event_${idx + 1}`).replace(/\s+/g, '_').replace(/[^\w\-]/g, '').toLowerCase();
-                id = `${start_time}_${safeTitle}`;
-            }
-            return {
-                _row_key: stableKey, id, planned_title: plannedTitle, start_time, stage, slate_metadata,
-                protocol: row.protocol || 'rtmp',
-                quality: row.quality || '',
-                video_mode: row.video_mode || '',
-                primary_url: row.primary_url || '',
-                primary_key: row.primary_key || '',
-                backup_url: row.backup_url || '',
-                backup_key: row.backup_key || '',
-                stream_profile: row.stream_profile || '',
-                platform: row.platform || '',
-            };
-        })
-        .filter(row => row.id || row.planned_title || row.start_time);
-
-    scheduleDataCache = normalizedRows;
-    const payload = normalizedRows.map(({
-        id, planned_title, start_time, stage, slate_metadata, protocol, quality,
-        video_mode, primary_url, primary_key, backup_url, backup_key, stream_profile, platform,
-    }) => ({
-        id, planned_title, start_time, stage, slate_metadata, protocol, quality,
-        video_mode, primary_url, primary_key, backup_url, backup_key, stream_profile, platform,
-    }));
-
-    await requestScheduleApi({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+function setScheduleStatus(message) {
+    ['plugin-sync-status', 'wp-plugin-sync-status'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = message;
     });
-    scheduleDataLoaded = true;
+}
 
-    if (activeTab === 'webpresenter') wpFilterSchedule();
-    else renderScheduleMatrix(scheduleDataCache, true);
+/** Save the schedule. Saves run one at a time, so that an older one never lands last. */
+function saveScheduleFromMatrix() {
+    const save = scheduleSaveQueue.then(writeSchedule);
+    scheduleSaveQueue = save.catch(() => {});
+    return save;
+}
 
-    if (!currentPluginSelection) {
-        const descriptionEl = document.getElementById('plugin-description');
-        descriptionEl.innerText = 'Manual mode active. Rows below are maintained by hand.';
-        syncStatus.innerText = `Manual schedule saved. ${payload.length} row${payload.length === 1 ? '' : 's'} in manual mode.`;
-    } else {
-        syncStatus.innerText = `Schedule changes saved. ${payload.length} row${payload.length === 1 ? '' : 's'} now active.`;
+async function writeSchedule() {
+    // Saving before the schedule is here would replace it with an empty one.
+    if (!scheduleDataLoaded) throw new Error('The schedule has not loaded.');
+    mergeVisibleRowsIntoCache();
+
+    scheduleDataCache = ensureScheduleRowKeys(scheduleDataCache).map((row, idx) => {
+        const planned_title = (row.planned_title || '').trim();
+        const start_time = (row.start_time || '').trim();
+        let id = (row.id || '').trim();
+        if (!id && start_time) {
+            const safeTitle = (planned_title || `event_${idx + 1}`).replace(/\s+/g, '_').replace(/[^\w\-]/g, '').toLowerCase();
+            id = `${start_time}_${safeTitle}`;
+        }
+        return { ...row, id, planned_title, start_time, stage: normalizeStageName(row.stage) };
+    });
+
+    // Rows that are still blank stay on the page, but are not saved.
+    const payload = scheduleDataCache
+        .filter(row => row.id || row.planned_title || row.start_time)
+        .map(({ _row_key, ...row }) => row);
+
+    scheduleHasUnsavedChanges = false;
+    try {
+        await requestScheduleApi({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+    } catch (error) {
+        scheduleHasUnsavedChanges = true;
+        throw error;
+    }
+
+    updateScheduleRowsAfterSave();
+    const count = `${payload.length} row${payload.length === 1 ? '' : 's'}`;
+    setScheduleStatus(currentPluginSelection
+        ? `Schedule changes saved. ${count} now active.`
+        : `Manual schedule saved. ${count} in manual mode.`);
+}
+
+/** Save at once, and tell the user if it fails. Returns whether it was saved. */
+async function saveScheduleNow() {
+    try {
+        await saveScheduleFromMatrix();
+        return true;
+    } catch (_) {
+        const message = scheduleDataLoaded
+            ? 'The schedule was not saved. Check the connection and try again.'
+            : 'The schedule has not loaded, so nothing was saved. Reload the page.';
+        setScheduleStatus(message);
+        showToast(message, 'error');
+        return false;
     }
 }
 
@@ -1910,13 +1976,9 @@ function requestScheduleSaveDebounced() {
         clearTimeout(scheduleSaveDebounceTimer);
     }
 
-    scheduleSaveDebounceTimer = setTimeout(async () => {
+    scheduleSaveDebounceTimer = setTimeout(() => {
         scheduleSaveDebounceTimer = null;
-        scheduleSaveInFlight = saveScheduleFromMatrix().then(() => true).catch(() => {
-            const syncStatus = document.getElementById('plugin-sync-status');
-            if (syncStatus) syncStatus.innerText = 'Schedule autosave failed. Use Save Schedule Changes.';
-            return false;
-        });
+        saveScheduleFromMatrix().catch(() => setScheduleStatus('Schedule autosave failed. Use Save Schedule Changes.'));
     }, 700);
 }
 
@@ -1924,16 +1986,17 @@ function requestWpScheduleSaveDebounced() {
     requestScheduleSaveDebounced();
 }
 
+/** Save what is not saved yet. Returns whether the server now has everything. */
 async function flushScheduleBeforeTabSwitch() {
-    await scheduleSaveInFlight;
-    for (;;) {
-        if (scheduleSaveDebounceTimer) clearTimeout(scheduleSaveDebounceTimer);
-        scheduleSaveDebounceTimer = null;
+    if (scheduleSaveDebounceTimer) clearTimeout(scheduleSaveDebounceTimer);
+    scheduleSaveDebounceTimer = null;
+    await scheduleSaveQueue;
+    mergeVisibleRowsIntoCache();
+    while (scheduleHasUnsavedChanges) {
+        if (!await saveScheduleNow()) return false;
         mergeVisibleRowsIntoCache();
-        scheduleSaveInFlight = saveScheduleFromMatrix().then(() => true).catch(() => false);
-        const saved = await scheduleSaveInFlight;
-        if (!scheduleSaveDebounceTimer) return saved;
     }
+    return true;
 }
 
 function addManualScheduleRow() {
@@ -1963,8 +2026,10 @@ async function selectActiveFromRow(buttonEl) {
         return;
     }
 
-    await saveScheduleFromMatrix();
-    await selectActiveEventContext(id || startTime, plannedTitle);
+    if (!await saveScheduleNow()) return;
+    const rowKey = decodeURIComponent(row.dataset.rowKey || '');
+    const saved = scheduleDataCache.find(item => scheduleRowKey(item) === rowKey);
+    await selectActiveEventContext(saved?.id || id || startTime, plannedTitle);
 }
 
 // Render plugin-declared inputs (PLUGIN_INPUTS) into a container so each
@@ -2130,17 +2195,6 @@ async function uploadScheduleFile() {
     }
 }
 
-async function clearScheduleForManualMode() {
-    scheduleDataCache = [];
-    await requestScheduleApi({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify([])
-    });
-    scheduleDataLoaded = true;
-    renderScheduleMatrix([]);
-}
-
 function updatePluginDetails() {
     const selector = document.getElementById('plugin-selector');
     const descriptionEl = document.getElementById('plugin-description');
@@ -2156,7 +2210,7 @@ function updatePluginDetails() {
         syncButton.disabled = true;
         syncButton.innerText = 'Manual Mode';
         syncButton.classList.add('opacity-50', 'cursor-not-allowed');
-        syncStatus.innerText = 'Manual mode active. Plugin schedule has been cleared.';
+        syncStatus.innerText = 'Manual mode active. The rows below are kept.';
         uploadPanel.classList.add('hidden');
         if (fileInput) fileInput.value = '';
         uploadStatus.innerText = 'No file uploaded yet.';
@@ -4106,7 +4160,7 @@ Object.assign(window, {
     triggerPluginSync,
     addManualScheduleRow,
     selectActiveFromRow,
-    saveScheduleFromMatrix,
+    saveScheduleNow,
     uploadScheduleFile,
     openNativePicker,
     openSiblingPicker,
@@ -4221,14 +4275,7 @@ async function loadPluginManagerSystem() {
         selector.value = savedExists ? savedSelection : '';
 
         if (!selector.dataset.bound) {
-            selector.addEventListener('change', async () => {
-                const nextSelection = selector.value;
-                const switchedToManual = currentPluginSelection && !nextSelection;
-                if (switchedToManual) {
-                    await clearScheduleForManualMode();
-                }
-                applyPluginSelection(nextSelection);
-            });
+            selector.addEventListener('change', () => applyPluginSelection(selector.value));
             selector.dataset.bound = 'true';
         }
         currentPluginSelection = selector.value;
@@ -4359,46 +4406,55 @@ setUpPasswordButton().catch(() => {});
 
 // Application execution setups
 pullConfigurationMatrix();
-let _dashboardPollInterval = null;
+let _refreshInterval = null;
 let _eventSource = null;
 
+/** The server reports each deck change here. The cards need more than it sends, so fetch the full state. */
 function _startSSE() {
     if (_eventSource) return;
-    _eventSource = new EventSource(HD_API_BASE + '/api/events', { withCredentials: true });
-    _eventSource.onmessage = (event) => {
-        try {
-            const state = JSON.parse(event.data);
-            _updateDashboardFromState(state);
-        } catch (_) {}
-    };
-    _eventSource.onerror = () => {
-        _eventSource.close();
-        _eventSource = null;
-        _startDashboardPolling();
+    const source = new EventSource(HD_API_BASE + '/api/events', { withCredentials: true });
+    _eventSource = source;
+    source.onmessage = () => updateDashboardMetrics();
+    source.onerror = () => {
+        source.close();
+        if (_eventSource === source) _eventSource = null;
+        updateDashboardMetrics();
     };
 }
 
-function _startDashboardPolling() {
-    if (_dashboardPollInterval) return;
-    _dashboardPollInterval = setInterval(updateDashboardMetrics, 2000);
+/** Catches what no event reports: a lost connection, and events that become due. */
+async function _refreshAll() {
+    // The Web Presenter cards have their own events. This only notices a lost connection.
+    if (servicesAvailable.webpresenter && activeTab === 'webpresenter') fetchWpState();
+    if (!servicesAvailable.hyperdeck) return;
+    await updateDashboardMetrics();
+    if (serviceConnected.hyperdeck && !document.hidden) _startSSE();
 }
-function _stopDashboardPolling() {
-    if (_dashboardPollInterval) { clearInterval(_dashboardPollInterval); _dashboardPollInterval = null; }
+
+function _startRefreshing() {
+    if (!_refreshInterval) _refreshInterval = setInterval(_refreshAll, 5000);
+    _refreshAll();
+}
+
+function _stopRefreshing() {
+    clearInterval(_refreshInterval);
+    _refreshInterval = null;
+    if (_eventSource) { _eventSource.close(); _eventSource = null; }
 }
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { _stopDashboardPolling(); if (_eventSource) { _eventSource.close(); _eventSource = null; } }
-    else { if (navigator.onLine) _startSSE(); else _startDashboardPolling(); updateDashboardMetrics(); }
+    if (document.hidden) _stopRefreshing();
+    else _startRefreshing();
 });
-_startSSE();
-updateDashboardMetrics();
+window.addEventListener('offline', _refreshAll);
+window.addEventListener('online', _refreshAll);
+_startRefreshing();
 loadPluginManagerSystem();
 
 // --- Keyboard Shortcuts ---
 document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-    if ((e.ctrlKey || e.metaKey) && e.key === 'r') { e.preventDefault(); sendCommandToAll('record'); }
-    else if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); sendCommandToAll('stop'); }
-    else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveScheduleFromMatrix(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); sendCommandToAll('stop'); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveScheduleNow(); }
     else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') { e.preventDefault(); saveConfigToServer(); }
 });
 
@@ -4447,14 +4503,16 @@ document.addEventListener('drop', (e) => {
 
     const sourceKey = _draggedRowKey;
     const targetKey = targetRow.dataset.rowKey;
-    const sourceIdx = scheduleDataCache.findIndex(item => (item._row_key || scheduleItemKey(item)) === decodeURIComponent(sourceKey));
-    const targetIdx = scheduleDataCache.findIndex(item => (item._row_key || scheduleItemKey(item)) === decodeURIComponent(targetKey));
+    const sourceIdx = scheduleDataCache.findIndex(item => scheduleRowKey(item) === decodeURIComponent(sourceKey));
+    const targetIdx = scheduleDataCache.findIndex(item => scheduleRowKey(item) === decodeURIComponent(targetKey));
     if (sourceIdx === -1 || targetIdx === -1) return;
 
+    mergeVisibleRowsIntoCache();
     const [moved] = scheduleDataCache.splice(sourceIdx, 1);
     scheduleDataCache.splice(targetIdx, 0, moved);
-    renderScheduleMatrix(scheduleDataCache, true);
-    saveScheduleFromMatrix();
+    scheduleHasUnsavedChanges = true;
+    renderActiveScheduleMatrix();
+    saveScheduleNow();
 });
 
 // ==================== WEB PRESENTER FUNCTIONS ====================
@@ -4470,6 +4528,7 @@ async function switchAppTab(tab) {
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     document.getElementById(`tab-${tab}`).classList.add('active');
     document.getElementById(`panel-${tab}`).classList.add('active');
+    updateConnectionBanner();
 
     const title = document.getElementById('app-title');
     const subtitle = document.getElementById('app-subtitle');
@@ -4531,6 +4590,7 @@ function startWpSse() {
         wpSseSource.onerror = () => {
             wpSseSource.close();
             wpSseSource = null;
+            loadWpState();
             // Fall back to polling and periodically retry SSE
             wpPollInterval = setInterval(() => {
                 if (!document.getElementById('panel-webpresenter')?.classList.contains('active')) return;
@@ -4547,15 +4607,27 @@ function stopWpSse() {
     if (wpPollInterval) { clearInterval(wpPollInterval); wpPollInterval = null; }
 }
 
-async function loadWpState() {
+async function fetchWpState() {
     try {
-        const url = wpApiUrl(`/api/wp/state`);
-        const res = await fetch(url);
-        wpStateCache = await res.json();
-        renderWpPresenterCards();
-        updateWpGlobalStatus();
-    } catch (_) {}
+        const res = await wpFetch('/api/wp/state', { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`State request returned ${res.status}.`);
+        const state = await res.json();
+        setServiceConnected('webpresenter', true);
+        return state;
+    } catch (_) {
+        setServiceConnected('webpresenter', false);
+        return null;
+    }
 }
+
+async function loadWpState() {
+    const state = await fetchWpState();
+    if (!state) return;
+    wpStateCache = state;
+    renderWpPresenterCards();
+    updateWpGlobalStatus();
+}
+
 
 // --- WP Presenter Management ---
 async function loadWpPresenters() {
@@ -6052,10 +6124,15 @@ function wpClearActiveEvent() {
 
 // --- WP Schedule (uses shared scheduleDataCache) ---
 
+async function reloadSchedule() {
+    scheduleDataCache = ensureScheduleRowKeys(await loadScheduleFromApi());
+    scheduleDataLoaded = true;
+    scheduleHasUnsavedChanges = false;
+}
+
 async function loadWpSchedule() {
     try {
-        scheduleDataCache = await loadScheduleFromApi();
-        scheduleDataLoaded = true;
+        await reloadSchedule();
         wpFilterSchedule();
         wpUpdateStageSelectors();
     } catch (_) {
@@ -6065,8 +6142,7 @@ async function loadWpSchedule() {
 
 async function loadHyperDeckSchedule() {
     try {
-        scheduleDataCache = await loadScheduleFromApi();
-        scheduleDataLoaded = true;
+        await reloadSchedule();
     } catch (_) {}
     renderScheduleMatrix(scheduleDataCache, true);
 }
@@ -6095,6 +6171,7 @@ function wpFilterSchedule() {
     const counter = document.getElementById('wp-schedule-counter');
     if (!container) return;
 
+    scheduleDataCache = ensureScheduleRowKeys(scheduleDataCache);
     let filtered = Array.isArray(scheduleDataCache) ? [...scheduleDataCache] : [];
 
     if (filter === 'in_scope') {
@@ -6194,6 +6271,7 @@ function wpStageEvent(idx) {
 }
 
 function wpAddEvent() {
+    mergeVisibleRowsIntoCache();
     scheduleDataCache.push({
         id: `evt_${Date.now()}`,
         planned_title: '',
@@ -6217,18 +6295,9 @@ function wpAddEvent() {
 
 async function wpSaveSchedule() {
     mergeVisibleRowsIntoCache();
-    try {
-        await requestScheduleApi({
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(scheduleDataCache),
-        });
-        scheduleDataLoaded = true;
-        wpFilterSchedule();
-        showToast('Schedule saved', 'success');
-    } catch (_) {
-        showToast('Failed to save schedule', 'error');
-    }
+    scheduleHasUnsavedChanges = true;
+    renderActiveScheduleMatrix();
+    if (await saveScheduleNow()) showToast('Schedule saved', 'success');
 }
 
 // --- YouTube Config ---
@@ -6441,6 +6510,7 @@ async function _detectServices() {
 
     // Set default tab and load its data
     switchAppTab(activeTab);
+    _refreshAll();
 
     // If the other service was detected, preload its data
     if (IS_HD && servicesAvailable.webpresenter) {
