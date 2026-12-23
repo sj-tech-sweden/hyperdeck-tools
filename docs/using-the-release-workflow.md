@@ -93,25 +93,26 @@ docker pull ghcr.io/sj-tech-sweden/hyperdeck-tools:1.0
 ```bash
 docker run -d \
   --name hyperdeck-tools \
-  -p 8008:8008 \
-  -v /path/to/your/config.yaml:/app/config.yaml \
+  --restart unless-stopped \
+  --network host \
+  -v hyperdeck-data:/data \
+  -v /path/to/recordings:/mnt/recordings \
   ghcr.io/sj-tech-sweden/hyperdeck-tools:latest
 ```
+
+- Open `http://localhost:8008` for HyperDecks and `http://localhost:8009` for Web Presenters.
+- `/data` holds all settings, schedules, uploads and logs. Keep it on a volume, or they
+  are lost when the container is replaced.
+- Choose `/mnt/recordings` as the destination folder in the app.
+- `--network host` lets **Scan Network** find your devices, and works on Linux. On Docker
+  Desktop, use `-p 8008:8008 -p 8009:8009` instead and add devices by IP address.
 
 ### Environment Variables
 
-Pass environment variables with `-e`:
-
-```bash
-docker run -d \
-  -p 8008:8008 \
-  -e HYPERDECK_HOST=0.0.0.0 \
-  -e HYPERDECK_PORT=8008 \
-  -e HYPERDECK_RELOAD=false \
-  -e HYPERDECK_CORS_ORIGINS=https://myhost.example.com \
-  -v /path/to/config.yaml:/app/config.yaml \
-  ghcr.io/sj-tech-sweden/hyperdeck-tools:latest
-```
+Pass environment variables with `-e`, for example
+`-e HYPERDECK_CORS_ORIGINS=https://myhost.example.com`. The
+[README](../README.md#environment-variables) lists them. Keep the default ports for now:
+the web page expects 8008 and 8009.
 
 ### Multi-Architecture Support
 

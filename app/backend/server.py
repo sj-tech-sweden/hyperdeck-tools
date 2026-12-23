@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
+from app.backend.paths import data_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
 from app.backend.utils import setup_logging
@@ -81,12 +82,12 @@ async def _config_unreadable(_request: Request, exc: ConfigUnreadableError) -> J
     return JSONResponse(status_code=500, content={"detail": f"{exc}. Settings were not changed."})
 
 
-SCHEDULE_FILE = "app/backend/schedule.json"
-ACTIVE_EVENT_FILE = "app/backend/active_event.json"
+SCHEDULE_FILE = data_path("schedule.json")
+ACTIVE_EVENT_FILE = data_path("active_event.json")
 PLUGINS_DIR = "app/backend/plugins/metadata"
 STORAGE_PLUGINS_DIR = "app/backend/plugins/storage"
-CONFIG_FILE = "app/backend/config.json" # Your core hyperdeck/destinations config
-UPLOADS_DIR = "app/backend/uploads"
+CONFIG_FILE = data_path("config.json") # Your core hyperdeck/destinations config
+UPLOADS_DIR = data_path("uploads")
 MODEL_CAPABILITY_PROFILES_FILE = "app/backend/model_capability_profiles.json"
 DEFAULT_CONFIG = {
     "destinations": [],

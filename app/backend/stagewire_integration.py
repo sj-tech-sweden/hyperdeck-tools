@@ -48,6 +48,7 @@ from app.backend.hyperdeck_control import (
     parse_hyperdeck_response,
     send_hyperdeck_command,
 )
+from app.backend.paths import data_path
 from app.backend.utils import atomic_json_write
 from app.backend.wp_control import WP_PORT
 
@@ -57,8 +58,8 @@ TOKEN_ENV = "STAGEWIRE_INTEGRATION_TOKEN"
 
 # Same paths the Web Presenter service uses. Kept as module constants so tests
 # (and future deployments) can point them at a temporary file.
-STREAM_PROFILES_FILE = "app/backend/stream_profiles.json"
-STAGEWIRE_LABELS_FILE = "app/backend/stagewire_labels.json"
+STREAM_PROFILES_FILE = data_path("stream_profiles.json")
+STAGEWIRE_LABELS_FILE = data_path("stagewire_labels.json")
 
 # Only these settings are secret. They are never copied verbatim into a GET
 # response or into a log line - only their presence is reported.

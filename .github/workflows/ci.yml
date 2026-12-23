@@ -27,3 +27,28 @@ jobs:
           python-version: "3.15"
       - run: pip install -r requirements.txt && pip install pytest httpx
       - run: pytest -v --tb=short
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t hyperdeck-tools:test .
+      - name: Both services start and settings survive a new container
+        run: |
+          start() {
+            docker run -d --name hdt -p 8008:8008 -p 8009:8009 -v hdt-data:/data hyperdeck-tools:test
+            for _ in $(seq 30); do
+              docker exec hdt python scripts/healthcheck.py 2>/dev/null && return
+              sleep 1
+            done
+            docker logs hdt
+            exit 1
+          }
+          start
+          curl -fsS http://localhost:8008/ | grep -q "<title>"
+          curl -fsS http://localhost:8009/ | grep -q "<title>"
+          curl -fsS -H 'Content-Type: application/json' -d '{"global_stage": "Smoke"}' http://localhost:8008/api/config
+          docker rm -f hdt
+          start
+          curl -fsS http://localhost:8008/api/config | grep -q '"global_stage":"Smoke"'

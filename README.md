@@ -32,35 +32,45 @@ A FastAPI + frontend control panel for multi-HyperDeck workflows with:
 
 ## Requirements
 
-Install dependencies:
+Python 3.12 or newer. Install the dependencies in a virtual environment:
 
 ```bash
-pip install -r requirements.txt
+sudo apt install python3-venv   # Debian, Ubuntu and Raspberry Pi OS
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
 ## Run
 
 ```bash
-python run.py
+.venv/bin/python run_both.py
 ```
 
 Open:
 
-- `http://localhost:8008`
+- `http://localhost:8008` for HyperDecks
+- `http://localhost:8009` for Web Presenters
 
 ## Docker
 
 Multi-arch image available for `linux/amd64` and `linux/arm64` (Apple Silicon, Raspberry Pi, AWS Graviton).
 
 ```bash
-# Pull latest
-docker pull ghcr.io/sj-tech-sweden/hyperdeck-tools:latest
-
-# Run
-docker run -d -p 8008:8008 \
-  -v /path/to/config.yaml:/app/config.yaml \
+docker run -d \
+  --name hyperdeck-tools \
+  --restart unless-stopped \
+  --network host \
+  -v hyperdeck-data:/data \
+  -v /path/to/recordings:/mnt/recordings \
   ghcr.io/sj-tech-sweden/hyperdeck-tools:latest
 ```
+
+- Open `http://localhost:8008` for HyperDecks and `http://localhost:8009` for Web Presenters.
+- `/data` holds all settings, schedules, uploads and logs. Keep it on a volume, or they
+  are lost when the container is replaced.
+- Choose `/mnt/recordings` as the destination folder in the app.
+- `--network host` lets **Scan Network** find your devices, and works on Linux. On Docker
+  Desktop, use `-p 8008:8008 -p 8009:8009` instead and add devices by IP address.
 
 See [docs/using-the-release-workflow.md](docs/using-the-release-workflow.md) for full Docker and binary usage guide.
 
@@ -74,6 +84,8 @@ local development; the Stagewire integration API is opt-in via
 | --- | --- | --- |
 | `HYPERDECK_HOST` | `0.0.0.0` | Bind address for the web server |
 | `HYPERDECK_PORT` | `8008` | Port for the web server |
+| `WP_PORT` | `8009` | Port for the Web Presenter service |
+| `HYPERDECK_DATA_DIR` | `app/backend` (`/data` in Docker) | Folder for settings, schedules, uploads and transfer logs |
 | `HYPERDECK_RELOAD` | `false` | Auto-reload on code changes (set to `true` during development) |
 | `HYPERDECK_CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins (restrict in production) |
 | `HYPERDECK_CORS_CREDENTIALS` | `true` | Allow CORS credentials (cookies, auth headers) |
@@ -106,7 +118,7 @@ This will:
 
 - Stash any local changes before updating
 - Pull the latest from the repository
-- Install/update Python requirements
+- Install/update Python requirements. If that fails, the service is not restarted
 - Restore your stashed changes
 - On Linux with systemd, create the service if needed and restart it after the update
 - Install USB auto-mount rules for new supported USB volumes under `/mnt/hyperdeck-usb/<UUID>`
@@ -140,7 +152,7 @@ After=network.target
 Type=simple
 User=your-user
 WorkingDirectory=/path/to/hyperdeck-tools
-ExecStart=/usr/bin/python3 run.py
+ExecStart=/path/to/hyperdeck-tools/.venv/bin/python run_both.py
 Restart=on-failure
 RestartSec=5
 
@@ -229,11 +241,11 @@ Naming template supports tokens including:
 
 ## Notes
 
-- Schedules are saved in `app/backend/schedule.json`.
+- Schedules are saved in `schedule.json` in the data folder (see `HYPERDECK_DATA_DIR`).
 - Destination folders must already exist. The app does not create them, so an unplugged
   drive is reported as an error on the deck card instead of filling the system disk.
 - A recording keeps the extension `.part` until its size has been verified.
-- Uploaded files are stored in `app/backend/uploads/`.
+- Uploaded files are stored in `uploads/` in the data folder.
 - Plugin scripts are in `app/backend/plugins/`.
 - HyperDeck model fallback options are in `app/backend/model_capability_profiles.json`.
 

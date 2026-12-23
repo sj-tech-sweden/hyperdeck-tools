@@ -7,10 +7,12 @@ This is the default/fallback plugin when no API integration is available.
 import json
 import os
 
+from app.backend.paths import data_path
+
 PLUGIN_LABEL = "Manual Entry"
 PLUGIN_DESCRIPTION = "Manually enter RTMP server URL and stream key"
 
-ACTIVE_STREAM_FILE = "app/backend/active_stream.json"
+ACTIVE_STREAM_FILE = data_path("active_stream.json")
 
 
 def fetch_keys(event_id: str = "", **kwargs) -> dict:

@@ -1,15 +1,16 @@
 """Lightweight audit log for Web Presenter device changes.
 
-Writes one JSON object per line to ``wp_apply_log.jsonl`` next to this module.
+Writes one JSON object per line to ``wp_apply_log.jsonl`` in the data folder.
 Used to keep a timestamped trail of what settings were pushed to which device,
 which is invaluable when debugging on a live broadcast.
 """
 import json
-import os
 import threading
 from datetime import datetime, timezone
 
-AUDIT_LOG = os.path.join(os.path.dirname(__file__), "wp_apply_log.jsonl")
+from app.backend.paths import data_path
+
+AUDIT_LOG = data_path("wp_apply_log.jsonl")
 _lock = threading.Lock()
 
 

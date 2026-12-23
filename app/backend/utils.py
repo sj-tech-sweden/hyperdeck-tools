@@ -8,6 +8,8 @@ import tempfile
 from logging.handlers import RotatingFileHandler
 from typing import Any
 
+from app.backend.paths import data_path
+
 DEFAULT_LOG_DIR = "/var/log/hyperdeck-tools"
 
 
@@ -32,7 +34,7 @@ def setup_logging(service_name: str, default_log_dir: str = DEFAULT_LOG_DIR) -> 
     log_dir = os.environ.get("HYPERDECK_LOG_DIR", "").strip()
     if not log_dir:
         try:
-            with open("app/backend/config.json", encoding="utf-8") as fh:
+            with open(data_path("config.json"), encoding="utf-8") as fh:
                 log_dir = json.load(fh).get("log_dir", "")
         except Exception:
             pass

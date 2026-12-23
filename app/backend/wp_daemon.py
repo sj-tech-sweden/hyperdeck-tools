@@ -11,6 +11,7 @@ import os
 import threading
 from typing import Any
 
+from app.backend.paths import data_path
 from app.backend.utils import atomic_json_write
 from app.backend.wp_audit import log_wp_apply
 from app.backend.wp_control import (
@@ -24,11 +25,11 @@ from app.backend.wp_control import (
 
 logger = logging.getLogger(__name__)
 
-ACTIVE_EVENT_FILE = "app/backend/active_event.json"
-CONFIG_FILE = "app/backend/config.json"
-SCHEDULE_FILE = "app/backend/schedule.json"
-STREAM_PROFILES_FILE = "app/backend/stream_profiles.json"
-PENDING_CHANGES_FILE = "app/backend/wp_pending_changes.json"
+ACTIVE_EVENT_FILE = data_path("active_event.json")
+CONFIG_FILE = data_path("config.json")
+SCHEDULE_FILE = data_path("schedule.json")
+STREAM_PROFILES_FILE = data_path("stream_profiles.json")
+PENDING_CHANGES_FILE = data_path("wp_pending_changes.json")
 
 # Shared state cache for all Web Presenters, keyed by host IP.
 global_presenter_state_cache: dict[str, dict[str, Any]] = {}
