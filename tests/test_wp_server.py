@@ -47,7 +47,7 @@ def test_get_device_settings_tolerates_partial_failures():
 
 
 def test_update_device_settings_blocks_live_without_force():
-    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"Streaming": "On"})), \
+    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"status": "Streaming"})), \
          patch("app.backend.wp_server.set_stream_settings", new=AsyncMock(return_value=True)) as set_mock:
         with pytest.raises(HTTPException) as exc:
             asyncio.run(update_device_settings("1.2.3.4", {"Video Mode": "1080p30"}))
@@ -56,7 +56,7 @@ def test_update_device_settings_blocks_live_without_force():
 
 
 def test_update_device_settings_forces_live_with_flag():
-    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"Streaming": "On"})), \
+    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"status": "Streaming"})), \
          patch("app.backend.wp_server.set_stream_settings", new=AsyncMock(return_value=True)) as set_mock:
         result = asyncio.run(update_device_settings("1.2.3.4", {"Video Mode": "1080p30", "force": True}))
         assert result["status"] == "ok"
@@ -68,7 +68,7 @@ def test_update_device_settings_forces_live_with_flag():
 
 
 def test_update_device_settings_applies_when_idle():
-    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"Streaming": "Off"})), \
+    with patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value={"status": "Idle"})), \
          patch("app.backend.wp_server.set_stream_settings", new=AsyncMock(return_value=True)) as set_mock:
         result = asyncio.run(update_device_settings("1.2.3.4", {"Video Mode": "1080p30"}))
         assert result["status"] == "ok"

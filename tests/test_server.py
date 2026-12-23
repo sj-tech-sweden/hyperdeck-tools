@@ -22,8 +22,10 @@ from app.backend.server import (
 # ---------------------------------------------------------------------------
 
 class TestIsHyperdeckSuccessCode:
-    def test_100_is_success(self):
-        assert is_hyperdeck_success_code(100) is True
+    def test_1xx_is_failure(self):
+        # Blackmagic's protocol defines 1xx as failures, e.g. "110 no input".
+        for code in (100, 104, 110, 111, 199):
+            assert is_hyperdeck_success_code(code) is False
 
     def test_200_is_success(self):
         assert is_hyperdeck_success_code(200) is True

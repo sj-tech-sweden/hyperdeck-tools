@@ -2,13 +2,18 @@ import asyncio
 import datetime
 import ftplib
 import json
+import logging
 import os
+import re
 import shutil
 import threading
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
+
+logger = logging.getLogger(__name__)
 
 ACTIVE_EVENT_FILE = "app/backend/active_event.json"
 CONFIG_FILE = "app/backend/config.json"
@@ -21,13 +26,25 @@ _monitor_task: asyncio.Task | None = None
 _monitor_stop_event: asyncio.Event | None = None
 _runtime_state: dict[str, dict[str, Any]] = {}
 
+# The event loop only keeps weak references to tasks, so hold on to them here.
+_background_tasks: set[asyncio.Task] = set()
+
+VIDEO_EXTENSIONS = (".mov", ".mp4", ".mxf")
+PARTIAL_SUFFIX = ".part"
+
+# Local names claimed by running transfers. A download is only visible under its
+# final name once complete, so two decks stopping together must not pick the same.
+_reserved_filenames: set[str] = set()
+_reserved_filenames_lock = threading.Lock()
+
 
 def _is_success_code(code: Any) -> bool:
     try:
         code_int = int(code)
     except (TypeError, ValueError):
         return False
-    return 100 <= code_int < 300
+    # 1xx codes are HyperDeck failures (104 disk full, 110 no input, ...).
+    return 200 <= code_int < 300
 
 
 def _transport_status_display(raw_status: str) -> str:
@@ -149,6 +166,8 @@ def _dedupe_filename_for_destinations(destinations: list[str], requested_filenam
         stem = "capture"
 
     def _exists_anywhere(candidate: str) -> bool:
+        if candidate in _reserved_filenames:
+            return True
         for dest in destinations:
             try:
                 if os.path.exists(os.path.join(dest, candidate)):
@@ -172,26 +191,205 @@ def _dedupe_filename_for_destinations(destinations: list[str], requested_filenam
     return f"{stem}_{ts}{suffix}"
 
 
-def _get_latest_file_from_ftp_sync(host: str, slot_id: str) -> str | None:
+def reserve_filename(destinations: list[str], requested: str, exact: bool = False) -> str | None:
+    """Claim a local filename for one transfer; pair with ``release_filename``.
+
+    With *exact* the requested name is used as is, and None is returned when
+    another running transfer already claimed it.
+    """
+    with _reserved_filenames_lock:
+        if exact:
+            if requested in _reserved_filenames:
+                return None
+            name = requested
+        else:
+            name = _dedupe_filename_for_destinations(destinations, requested)
+        _reserved_filenames.add(name)
+        return name
+
+
+def release_filename(name: str) -> None:
+    with _reserved_filenames_lock:
+        _reserved_filenames.discard(name)
+
+
+def _open_deck_ftp(host: str, slot_id: str, timeout: float) -> ftplib.FTP:
+    ftp = ftplib.FTP(host, timeout=timeout)
+    try:
+        ftp.login()
+        # Many servers only answer SIZE in binary mode.
+        ftp.voidcmd("TYPE I")
+        ftp.cwd(str(slot_id))
+    except Exception:
+        ftp.close()
+        raise
+    return ftp
+
+
+def _close_ftp(ftp: ftplib.FTP | None) -> None:
+    if ftp is None:
+        return
+    try:
+        ftp.quit()
+    except Exception:
+        ftp.close()
+
+
+def _snapshot_clips_sync(host: str, slot_id: str) -> dict[str, int | None] | None:
+    """Return {clip name: size} for a slot, or None when it could not be listed.
+
+    A size is None when the deck does not report it.
+    """
     ftp = None
     try:
-        ftp = ftplib.FTP(host, timeout=12)
-        ftp.login()
-        ftp.cwd(str(slot_id))
-        file_list = ftp.nlst()
-        video_files = [f for f in file_list if f.lower().endswith((".mov", ".mp4", ".mxf"))]
-        if not video_files:
-            return None
-        video_files.sort()
-        return video_files[-1]
-    except Exception:
+        ftp = _open_deck_ftp(host, slot_id, timeout=12)
+        clips: dict[str, int | None] = {}
+        for raw_name in ftp.nlst():
+            name = os.path.basename(str(raw_name))
+            if not name.lower().endswith(VIDEO_EXTENSIONS):
+                continue
+            try:
+                clips[name] = ftp.size(name)
+            except Exception:
+                clips[name] = None
+        return clips
+    except Exception as exc:
+        logger.warning("Could not list clips on %s slot %s: %s", host, slot_id, exc)
         return None
     finally:
-        if ftp:
-            try:
-                ftp.quit()
-            except Exception:
-                pass
+        _close_ftp(ftp)
+
+
+def _natural_key(name: str) -> list[tuple[int, int, str]]:
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"([0-9]+)", name.lower()) if p]
+
+
+def _newest_clip_sync(host: str, slot_id: str, names: list[str]) -> str:
+    """Pick the newest of *names* by modification time, else by clip number."""
+    if len(names) == 1:
+        return names[0]
+    fallback = max(names, key=_natural_key)
+    ftp = None
+    try:
+        ftp = _open_deck_ftp(host, slot_id, timeout=12)
+        modified = {name: ftp.sendcmd(f"MDTM {name}").split()[-1] for name in names}
+        newest = max(modified.values())
+        return max((n for n in names if modified[n] == newest), key=_natural_key)
+    except Exception:
+        return fallback
+    finally:
+        _close_ftp(ftp)
+
+
+def _changed_clips(before: dict[str, int | None], after: dict[str, int | None]) -> list[str]:
+    """Clips that appeared or grew. A clip being recorded can already be in *before*."""
+    return [
+        name
+        for name, size in after.items()
+        if name not in before or (size is not None and before[name] is not None and size != before[name])
+    ]
+
+
+def _find_recorded_clip_sync(host: str, slot_id: str, before: dict[str, int | None] | None) -> tuple[str | None, bool]:
+    """Find the clip that was just recorded. Returns (name, is_certain).
+
+    *before* is the listing taken when recording started. Without a usable one
+    the newest clip is the best guess, which is reported as not certain.
+    """
+    after = _snapshot_clips_sync(host, slot_id)
+    if not after:
+        return None, False
+    if before is not None:
+        changed = _changed_clips(before, after)
+        if changed:
+            clip = _newest_clip_sync(host, slot_id, changed)
+            if len(changed) > 1:
+                logger.warning(
+                    "%s slot %s has %d new clips %s; transferring only %s",
+                    host, slot_id, len(changed), changed, clip,
+                )
+            return clip, True
+        if all(size is not None for size in [*before.values(), *after.values()]):
+            return None, True
+    return _newest_clip_sync(host, slot_id, list(after)), False
+
+
+@dataclass
+class TransferResult:
+    """Outcome per destination folder."""
+
+    completed: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.completed) and not self.failed
+
+    def error_summary(self) -> str:
+        if self.ok:
+            return ""
+        reasons = "; ".join(f"{dest}: {reason}" for dest, reason in self.failed.items())
+        prefix = f"Copied to {', '.join(self.completed)}, but not to all folders." if self.completed \
+            else "Transfer failed."
+        return f"{prefix} {reasons or 'No destination folders configured.'}"
+
+
+def _check_destination(dest: str, needed: int | None) -> None:
+    # Never create the folder: if a drive is unplugged that would silently
+    # record onto the system disk instead.
+    if not os.path.isdir(dest):
+        raise OSError("folder not found (is the drive connected?)")
+    if needed is not None and shutil.disk_usage(dest).free < needed:
+        raise OSError("not enough free space")
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _has_complete_file(path: str, size: int | None) -> bool:
+    return size is not None and os.path.isfile(path) and os.path.getsize(path) == size
+
+
+def _copy_verified(source: str, target: str) -> None:
+    size = os.path.getsize(source)
+    if _has_complete_file(target, size):
+        return
+    _check_destination(os.path.dirname(target), size)
+    partial = target + PARTIAL_SUFFIX
+    try:
+        shutil.copy2(source, partial)
+        if os.path.getsize(partial) != size:
+            raise OSError("copy is incomplete")
+        os.replace(partial, target)
+    except Exception:
+        _remove_quietly(partial)
+        raise
+
+
+def _download_verified(ftp: ftplib.FTP, remote_filename: str, size: int | None, target: str, on_progress) -> None:
+    partial = target + PARTIAL_SUFFIX
+    downloaded = 0
+    try:
+        with open(partial, "wb") as f:
+            def _write_chunk(chunk: bytes) -> None:
+                nonlocal downloaded
+                f.write(chunk)
+                downloaded += len(chunk)
+                on_progress(downloaded)
+
+            ftp.retrbinary(f"RETR {remote_filename}", _write_chunk)
+        if size is not None and downloaded != size:
+            raise OSError(f"download is incomplete ({downloaded} of {size} bytes)")
+        if downloaded == 0:
+            raise OSError("the deck sent an empty file")
+        os.replace(partial, target)
+    except Exception:
+        _remove_quietly(partial)
+        raise
 
 
 def _download_and_distribute_sync(
@@ -202,80 +400,91 @@ def _download_and_distribute_sync(
     destinations: list[str],
     progress_callback=None,
     max_retries: int = 3,
-) -> bool:
-    if not destinations:
-        return False
+) -> TransferResult:
+    """Download a clip once and copy it to every destination. Never raises.
 
-    primary_dest = destinations[0]
-    primary_path = os.path.join(primary_dest, local_filename)
-    os.makedirs(os.path.dirname(primary_path), exist_ok=True)
+    Files are written under a temporary name and only renamed once their size is
+    verified, so a file with its final name is always complete.
+    """
+    result = TransferResult()
+
+    def _emit_progress(downloaded: int, total: int, started: float) -> None:
+        if not progress_callback:
+            return
+        pct = max(0, min(100, int(downloaded / total * 100))) if total else 0
+        try:
+            progress_callback(pct, downloaded, total, max(0.0, time.monotonic() - started))
+        except TypeError:
+            progress_callback(pct)
+
+    def _download_to_first_usable(attempt: int) -> None:
+        ftp = _open_deck_ftp(host, slot_id, timeout=30)
+        try:
+            try:
+                size = ftp.size(remote_filename)
+            except Exception:
+                size = None
+
+            usable = []
+            for dest in destinations:
+                try:
+                    if not _has_complete_file(os.path.join(dest, local_filename), size):
+                        _check_destination(dest, size)
+                    usable.append(dest)
+                except OSError as exc:
+                    result.failed[dest] = str(exc)
+            if not usable:
+                return
+
+            # Move on to another folder if writing to the first one failed.
+            dest = usable[attempt % len(usable)]
+            target = os.path.join(dest, local_filename)
+            started = time.monotonic()
+            if not _has_complete_file(target, size):
+                _emit_progress(0, size or 0, started)
+                try:
+                    _download_verified(
+                        ftp, remote_filename, size, target,
+                        lambda done: _emit_progress(done, size or 0, started),
+                    )
+                except Exception as exc:
+                    result.failed[dest] = str(exc)
+                    raise
+            result.failed.pop(dest, None)
+            result.completed.append(dest)
+        finally:
+            _close_ftp(ftp)
 
     for attempt in range(max_retries):
-        ftp = None
-        try:
-            ftp = ftplib.FTP(host, timeout=30)
-            ftp.login()
-            ftp.cwd(str(slot_id))
-
-            remote_size: int | None = None
+        if attempt:
+            time.sleep(2 * attempt)
+        if not result.completed:
             try:
-                remote_size = ftp.size(remote_filename)
-            except Exception:
-                remote_size = None
-
-            downloaded = 0
-            started = time.monotonic()
-
-            def _emit_progress(progress_pct: int) -> None:
-                if not progress_callback:
-                    return
-                elapsed = max(0.0, time.monotonic() - started)
-                try:
-                    progress_callback(progress_pct, downloaded, remote_size or 0, elapsed)
-                except TypeError:
-                    progress_callback(progress_pct)
-
-            if os.path.exists(primary_path):
-                try:
-                    local_size = os.path.getsize(primary_path)
-                    if remote_size is not None and local_size == remote_size:
-                        _emit_progress(100)
-                        return True
-                except Exception:
-                    pass
-
-            def _write_chunk(chunk: bytes) -> None:
-                nonlocal downloaded
-                f.write(chunk)
-                downloaded += len(chunk)
-                if remote_size:
-                    pct = int((downloaded / max(remote_size, 1)) * 100)
-                    _emit_progress(max(0, min(100, pct)))
-
-            with open(primary_path, "wb") as f:
-                _emit_progress(0)
-                ftp.retrbinary(f"RETR {remote_filename}", _write_chunk)
-
-            _emit_progress(100)
-
-            for dest in destinations[1:]:
-                secondary_path = os.path.join(dest, local_filename)
-                os.makedirs(os.path.dirname(secondary_path), exist_ok=True)
-                shutil.copy2(primary_path, secondary_path)
-
-            return True
-        except Exception:
-            if attempt < max_retries - 1:
-                time.sleep(2 * (attempt + 1))
+                _download_to_first_usable(attempt)
+            except Exception as exc:
+                logger.warning("Download of %s from %s failed: %s", remote_filename, host, exc)
+                for dest in destinations:
+                    result.failed.setdefault(dest, str(exc))
+        if not result.completed:
             continue
-        finally:
-            if ftp:
-                try:
-                    ftp.quit()
-                except Exception:
-                    pass
 
-    return False
+        source = os.path.join(result.completed[0], local_filename)
+        for dest in destinations:
+            if dest in result.completed:
+                continue
+            try:
+                _copy_verified(source, os.path.join(dest, local_filename))
+                result.completed.append(dest)
+                result.failed.pop(dest, None)
+            except Exception as exc:
+                logger.warning("Copy of %s to %s failed: %s", local_filename, dest, exc)
+                result.failed[dest] = str(exc)
+        if not result.failed:
+            break
+
+    if progress_callback and result.completed:
+        _emit_progress(1, 1, time.monotonic())
+    return result
 
 
 def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, Any]]:
@@ -349,7 +558,7 @@ async def transfer_recording_from_deck(
     local_filename: str,
     destinations: list[str],
     progress_callback=None,
-) -> bool:
+) -> TransferResult:
     return await asyncio.to_thread(
         _download_and_distribute_sync,
         host,
@@ -402,8 +611,42 @@ async def _trigger_transfer_for_stop(
     slot_id: str,
     started_at: datetime.datetime,
     config: dict[str, Any],
+    clips_before: dict[str, int | None] | None = None,
 ) -> None:
+    """Transfer the clip that was just recorded, and always leave a final state."""
     runtime = _runtime_state.setdefault(host, {})
+    try:
+        await _transfer_recorded_clip(deck_name, host, slot_id, started_at, config, clips_before)
+    except Exception as exc:
+        logger.exception("Transfer from %s failed", host)
+        _finish_transfer(host, "Transfer Failed", f"Transfer failed: {exc}")
+    finally:
+        runtime["is_transferring"] = False
+
+
+def _finish_transfer(host: str, status: str, error: str = "") -> None:
+    runtime = _runtime_state.setdefault(host, {})
+    runtime["is_transferring"] = False
+    runtime["transfer_eta_seconds"] = None if error else 0
+    # Kept until the next recording, because polling soon replaces the status.
+    runtime["transfer_error"] = error
+    with _deck_state_lock:
+        state = dict(global_deck_state_cache.get(host, {}))
+        state["status"] = status
+        state["is_transferring"] = False
+        state["transfer_eta_seconds"] = runtime["transfer_eta_seconds"]
+        state["transfer_error"] = error
+        global_deck_state_cache[host] = state
+
+
+async def _transfer_recorded_clip(
+    deck_name: str,
+    host: str,
+    slot_id: str,
+    started_at: datetime.datetime,
+    config: dict[str, Any],
+    clips_before: dict[str, int | None] | None,
+) -> None:
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         return
@@ -411,15 +654,18 @@ async def _trigger_transfer_for_stop(
     latest_file = None
     for attempt in range(6):
         await asyncio.sleep(1.2 if attempt == 0 else 1.5)
-        latest_file = await asyncio.to_thread(_get_latest_file_from_ftp_sync, host, slot_id)
+        latest_file, certain = await asyncio.to_thread(_find_recorded_clip_sync, host, slot_id, clips_before)
         if latest_file:
             break
     if not latest_file:
-        current = dict(global_deck_state_cache.get(host, {}))
-        current["status"] = "Transfer Failed (No Clip Found)"
-        current["is_transferring"] = False
-        global_deck_state_cache[host] = current
+        _finish_transfer(
+            host,
+            "Transfer Failed (No Clip Found)",
+            f"No new clip was found in slot {slot_id} after recording. Check the deck and transfer it manually.",
+        )
         return
+    if not certain:
+        logger.warning("Could not compare clips on %s; assuming %s is the new recording", host, latest_file)
 
     original_base, ext = os.path.splitext(latest_file)
     stage = _resolve_deck_stage(config, deck_name)
@@ -433,8 +679,23 @@ async def _trigger_transfer_for_stop(
         slot_id=slot_id,
         started_at=started_at,
     )
-    local_filename = _dedupe_filename_for_destinations(destinations, local_filename)
+    local_filename = reserve_filename(destinations, local_filename)
+    try:
+        await _run_recorded_clip_transfer(deck_name, host, slot_id, latest_file, local_filename, destinations, config)
+    finally:
+        release_filename(local_filename)
 
+
+async def _run_recorded_clip_transfer(
+    deck_name: str,
+    host: str,
+    slot_id: str,
+    latest_file: str,
+    local_filename: str,
+    destinations: list[str],
+    config: dict[str, Any],
+) -> None:
+    runtime = _runtime_state.setdefault(host, {})
     runtime["is_transferring"] = True
     runtime["transfer_progress"] = 0
     runtime["transfer_file"] = local_filename
@@ -473,7 +734,7 @@ async def _trigger_transfer_for_stop(
             state["transfer_eta_seconds"] = eta_seconds
             global_deck_state_cache[host] = state
 
-    success = await asyncio.to_thread(
+    result = await asyncio.to_thread(
         _download_and_distribute_sync,
         host,
         slot_id,
@@ -483,31 +744,18 @@ async def _trigger_transfer_for_stop(
         _progress_callback,
     )
 
-    runtime["is_transferring"] = False
-
     from app.backend.transfer_log import log_transfer_complete, log_transfer_failed
 
-    if success:
-        current = dict(global_deck_state_cache.get(host, {}))
-        current["status"] = "Transfer Complete"
-        current["file"] = local_filename
-        current["progress"] = 100
-        current["is_transferring"] = False
-        current["transfer_eta_seconds"] = 0
+    if result.ok:
         runtime["transfer_progress"] = 100
-        runtime["transfer_file"] = local_filename
-        runtime["transfer_eta_seconds"] = 0
-        global_deck_state_cache[host] = current
-        log_transfer_complete(host, slot_id, latest_file, local_filename, destinations)
-        await _distribute_to_storage_destinations(local_filename, config, host)
+        _finish_transfer(host, "Transfer Complete")
+        log_transfer_complete(host, slot_id, latest_file, local_filename, result.completed)
     else:
-        current = dict(global_deck_state_cache.get(host, {}))
-        current["status"] = "Transfer Failed"
-        current["is_transferring"] = False
-        current["transfer_eta_seconds"] = None
-        runtime["transfer_eta_seconds"] = None
-        global_deck_state_cache[host] = current
-        log_transfer_failed(host, slot_id, latest_file)
+        status = "Transfer Incomplete" if result.completed else "Transfer Failed"
+        _finish_transfer(host, status, result.error_summary())
+        log_transfer_failed(host, slot_id, latest_file, result.completed)
+    if result.completed:
+        await _distribute_to_storage_destinations(local_filename, config, host)
 
 
 async def _distribute_to_storage_destinations(
@@ -559,6 +807,26 @@ async def _distribute_to_storage_destinations(
         )
 
 
+def _start_background(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
+def _take_clip_snapshot(runtime: dict[str, Any], slot_id: str) -> dict[str, int | None] | None:
+    """Return the listing from the start of the recording, if it can be trusted."""
+    snapshot = runtime.get("clip_snapshot")
+    runtime["clip_snapshot"] = None
+    if not snapshot:
+        return None
+    snapshot_slot, task = snapshot
+    # A listing that is still running may already include the finished clip.
+    if snapshot_slot != slot_id or not task.done() or task.cancelled() or task.exception():
+        return None
+    return task.result()
+
+
 async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -> None:
     from app.backend.hyperdeck_control import HYPERDECK_PORT, parse_deck_host_port
 
@@ -581,6 +849,8 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
         "poll_failures": 0,
         "last_transport_status": "Configured",
         "last_slot_id": "1",
+        "transfer_error": "",
+        "clip_snapshot": None,
     })
     connected = False
     status_display = "Configured"
@@ -606,9 +876,15 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
             if is_recording and not was_recording:
                 runtime["record_started_at"] = datetime.datetime.now()
                 runtime["transfer_progress"] = 0
+                runtime["transfer_error"] = ""
+                snapshot = _start_background(asyncio.to_thread(_snapshot_clips_sync, host, slot_id))
+                runtime["clip_snapshot"] = (slot_id, snapshot)
             if (not is_recording) and was_recording and (raw in {"stopped", "preview"} or raw.startswith("stop")):
                 started_at = runtime.get("record_started_at") or datetime.datetime.now()
-                asyncio.create_task(_trigger_transfer_for_stop(deck_name, host, slot_id, started_at, config))
+                clips_before = _take_clip_snapshot(runtime, slot_id)
+                _start_background(
+                    _trigger_transfer_for_stop(deck_name, host, slot_id, started_at, config, clips_before)
+                )
             runtime["was_recording"] = is_recording
         else:
             runtime["poll_failures"] = int(runtime.get("poll_failures", 0) or 0) + 1
@@ -644,6 +920,7 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
         "progress": max(0, min(100, transfer_progress)) if is_transferring else int(existing.get("progress", 0) or 0),
         "file": transfer_file if is_transferring else existing.get("file", ""),
         "transfer_eta_seconds": transfer_eta_seconds if is_transferring else existing.get("transfer_eta_seconds"),
+        "transfer_error": str(runtime.get("transfer_error") or ""),
     }
 
 

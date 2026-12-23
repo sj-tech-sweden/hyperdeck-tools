@@ -91,6 +91,16 @@ def is_wp_success(response: str) -> bool:
     return "ACK" in response or "\x06" in response
 
 
+# Every state in which the device is on air or trying to be. Changing settings in
+# any of these can interrupt the broadcast.
+_LIVE_STREAM_STATES = {"connecting", "streaming", "flushing", "interrupted"}
+
+
+def is_stream_live(status: Any) -> bool:
+    """Whether a ``STREAM STATE`` status means the device must not be reconfigured."""
+    return str(status or "").strip().lower() in _LIVE_STREAM_STATES
+
+
 async def get_stream_state(host: str, port: int = WP_PORT) -> dict[str, Any]:
     """Query the current stream state from a Web Presenter."""
     raw = await send_wp_command(host, "STREAM STATE:", port=port)

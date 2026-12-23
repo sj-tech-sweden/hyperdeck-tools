@@ -829,7 +829,8 @@ async function updateDashboardMetrics() {
                     </div>
                 ` : `<div class="text-xs text-slate-500 italic">No storage IO operations running</div>`}
 
-                ${(playbackScheduleState !== 'idle' && playbackScheduleState !== 'cancelled') ? `<div class="mt-2 text-[11px] text-slate-300">Playback Schedule: <span class="text-white">${escHtml(playbackScheduleState)}</span>${playbackScheduleAt ? ` at ${escHtml(playbackScheduleAt)}` : ''}</div>` : ''}
+                ${item.transfer_error ? `<div class="mt-2 text-[11px] text-red-300" role="alert">${escHtml(item.transfer_error)}</div>` : ''}
+                ${(playbackScheduleState !== 'idle' && playbackScheduleState !== 'cancelled') ? `<div class="mt-2 text-[11px] text-slate-300">Playback Schedule: <span class="text-white">${escHtml(playbackScheduleState)}</span>${playbackScheduleAt ? ` at ${escHtml(playbackScheduleAt)}` : ''}${playbackSchedule.error ? `<div class="text-red-300">${escHtml(playbackSchedule.error)}</div>` : ''}</div>` : ''}
 
                 <!-- Per-deck transport controls -->
                 <div class="mt-4 flex items-center gap-2 border-t border-slate-800 pt-3">
@@ -1360,8 +1361,6 @@ async function saveConfigToServer() {
         schedule_max_drift_minutes: Number.isFinite(schedule_max_drift_minutes) ? Math.max(0, schedule_max_drift_minutes) : 45,
         slate_metadata: {
             global: slateGlobal,
-            per_deck: {},
-            per_event: {},
         },
     };
     try {
@@ -4880,7 +4879,8 @@ async function wpSaveDeviceSettings(host) {
     }
     // Guard against disrupting a live broadcast: if the device is currently
     // streaming, require an explicit confirmation before we override it.
-    const streaming = String((window.wpDsState || {}).Streaming || '').trim().toLowerCase() === 'on';
+    const streaming = ['connecting', 'streaming', 'flushing', 'interrupted']
+        .includes(String((window.wpDsState || {}).status || '').trim().toLowerCase());
     if (streaming) {
         const ok = window.confirm(
             'This device is currently LIVE. Changing stream settings may interrupt the broadcast. Continue?'

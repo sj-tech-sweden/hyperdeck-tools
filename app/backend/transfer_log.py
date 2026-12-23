@@ -135,7 +135,9 @@ def log_transfer_failed(
     host: str,
     slot_id: str,
     remote_filename: str,
+    destinations: list[str] | None = None,
 ) -> None:
+    """Record a failure. *destinations* lists the folders that did get the file."""
     with _transfer_lock:
         transfers = _load_transfers()
         key = _make_key(host, slot_id, remote_filename)
@@ -147,7 +149,7 @@ def log_transfer_failed(
             "local_filename": existing.get("local_filename", ""),
             "status": "failed",
             "timestamp": datetime.datetime.now().isoformat(),
-            "destinations": existing.get("destinations", []),
+            "destinations": destinations if destinations is not None else existing.get("destinations", []),
         }
         _save_transfers(transfers)
 

@@ -1,6 +1,7 @@
 # app/backend/server.py
 import ast
 import asyncio
+import copy
 import importlib.util
 import inspect
 import json
@@ -13,11 +14,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
 from app.backend.utils import setup_logging
@@ -71,6 +73,13 @@ app.add_middleware(
     allow_headers=["*"],
     allow_methods=["*"],
 )
+
+
+@app.exception_handler(ConfigUnreadableError)
+async def _config_unreadable(_request: Request, exc: ConfigUnreadableError) -> JSONResponse:
+    logger.error("%s", exc)
+    return JSONResponse(status_code=500, content={"detail": f"{exc}. Settings were not changed."})
+
 
 SCHEDULE_FILE = "app/backend/schedule.json"
 ACTIVE_EVENT_FILE = "app/backend/active_event.json"
@@ -192,11 +201,12 @@ def save_active_event(data):
 
 
 def is_hyperdeck_success_code(code: Any) -> bool:
+    """2xx is success. 1xx codes are HyperDeck *failures* (104 disk full, 110 no input, ...)."""
     try:
         code_int = int(code)
     except (TypeError, ValueError):
         return False
-    return 100 <= code_int < 300
+    return 200 <= code_int < 300
 
 
 def _split_option_values(raw: str) -> list[str]:
@@ -676,7 +686,7 @@ def load_plugin_module(plugin_name: str):
     return module
 
 def normalize_config_payload(config: dict[str, Any]) -> dict[str, Any]:
-    merged: dict[str, Any] = {**DEFAULT_CONFIG, **(config or {})}
+    merged: dict[str, Any] = {**copy.deepcopy(DEFAULT_CONFIG), **(config or {})}
 
     if not isinstance(merged.get("destinations"), list):
         merged["destinations"] = []
@@ -1113,26 +1123,25 @@ async def save_storage_destination(payload: dict[str, Any]):
         "config": config,
     }
 
-    full_config = await get_config()
-    destinations = full_config.get("storage_destinations", [])
-    existing_idx = next((i for i, d in enumerate(destinations) if d.get("id") == dest_id), None)
-    if existing_idx is not None:
-        destinations[existing_idx] = storage_dest
-    else:
-        destinations.append(storage_dest)
-    full_config["storage_destinations"] = destinations
+    def _save(current: dict[str, Any]) -> None:
+        destinations = current["storage_destinations"]
+        existing_idx = next((i for i, d in enumerate(destinations) if d.get("id") == dest_id), None)
+        if existing_idx is not None:
+            destinations[existing_idx] = storage_dest
+        else:
+            destinations.append(storage_dest)
 
-    _atomic_json_write(CONFIG_FILE, normalize_config_payload(full_config))
+    update_config(CONFIG_FILE, _save, normalize_config_payload)
     return {"status": "ok", "id": dest_id}
 
 
 @app.delete("/api/storage-destinations/{dest_id}")
 async def delete_storage_destination(dest_id: str):
     """Remove a storage destination from config."""
-    full_config = await get_config()
-    destinations = full_config.get("storage_destinations", [])
-    full_config["storage_destinations"] = [d for d in destinations if d.get("id") != dest_id]
-    _atomic_json_write(CONFIG_FILE, normalize_config_payload(full_config))
+    def _delete(current: dict[str, Any]) -> None:
+        current["storage_destinations"] = [d for d in current["storage_destinations"] if d.get("id") != dest_id]
+
+    update_config(CONFIG_FILE, _delete, normalize_config_payload)
     return {"status": "ok"}
 
 
@@ -1169,26 +1178,22 @@ async def get_storage_destination_queue(dest_id: str):
 
 
 # --- HyperDeck Control & Config Routes (Brought back in) ---
-_config_cache: dict[str, Any] | None = None
-
 @app.get("/api/config")
 async def get_config():
-    global _config_cache
-    if _config_cache is not None:
-        return dict(_config_cache)
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r', encoding="utf-8") as f:
-            _config_cache = normalize_config_payload(json.load(f))
-            return dict(_config_cache)
-    _config_cache = dict(DEFAULT_CONFIG)
-    return dict(_config_cache)
+    # Always read from disk: the Web Presenter service writes to the same file.
+    return normalize_config_payload(read_config(CONFIG_FILE))
 
 @app.post("/api/config")
 async def save_config(config: dict):
-    global _config_cache
-    existing = await get_config()
-    merged = {**existing, **(config or {})}
-    normalized = normalize_config_payload(merged)
+    def _merge(current: dict[str, Any]) -> None:
+        payload = dict(config or {})
+        slate = payload.pop("slate_metadata", None)
+        if isinstance(slate, dict):
+            # Merge by scope, so saving the global fields keeps per-deck metadata.
+            current["slate_metadata"].update(slate)
+        current.update(payload)
+
+    normalized = update_config(CONFIG_FILE, _merge, normalize_config_payload)
 
     warnings = []
     for dest in normalized.get("destinations", []):
@@ -1201,9 +1206,6 @@ async def save_config(config: dict):
             warnings.append(f"Path is not a directory: {dest_str}")
         elif not os.access(dest_str, os.W_OK):
             warnings.append(f"Path is not writable: {dest_str}")
-
-    _atomic_json_write(CONFIG_FILE, normalized)
-    _config_cache = dict(normalized)
 
     result = {"status": "success"}
     if warnings:
@@ -1480,8 +1482,6 @@ async def _apply_settings_to_host(host: str, settings: dict[str, Any]) -> dict[s
 
 
 async def _run_scheduled_playback(host: str, play_at_iso: str, cue_clip_id: str = "") -> None:
-    from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
-
     status = _playback_schedule_status.setdefault(host, {})
     status.update({
         "host": host,
@@ -1493,14 +1493,27 @@ async def _run_scheduled_playback(host: str, play_at_iso: str, cue_clip_id: str 
     })
 
     try:
-        run_at = datetime.fromisoformat(play_at_iso)
-    except ValueError:
+        # astimezone() reads a value without an offset as local time.
+        run_at = datetime.fromisoformat(play_at_iso).astimezone()
+    except (ValueError, OverflowError, OSError):
         status.update({"state": "failed", "error": "Invalid ISO datetime for play_at."})
         return
 
-    delay = (run_at - datetime.now()).total_seconds()
+    delay = (run_at - datetime.now().astimezone()).total_seconds()
     if delay > 0:
         await asyncio.sleep(delay)
+
+    try:
+        await _cue_and_play(host, cue_clip_id, status)
+    except HTTPException as exc:
+        status.update({"state": "failed", "error": str(exc.detail)})
+    except Exception as exc:
+        logger.exception("Scheduled playback failed on %s", host)
+        status.update({"state": "failed", "error": str(exc)})
+
+
+async def _cue_and_play(host: str, cue_clip_id: str, status: dict[str, Any]) -> None:
+    from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
 
     if cue_clip_id:
         cue_resp = await send_hyperdeck_command(host, f"goto: clip id: {cue_clip_id}")
@@ -1676,13 +1689,16 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
     deck_name = next((name for name, value in decks.items() if value == host), host)
 
     from app.backend.core_daemon import (
-        _dedupe_filename_for_destinations,
         global_deck_state_cache,
+        release_filename,
+        reserve_filename,
         transfer_recording_from_deck,
     )
 
-    if not local_filename_raw:
-        local_filename = _dedupe_filename_for_destinations(destinations, local_filename)
+    reserved = reserve_filename(destinations, local_filename, exact=bool(local_filename_raw))
+    if reserved is None:
+        raise HTTPException(status_code=409, detail=f"{local_filename} is already being transferred.")
+    local_filename = reserved
 
     from app.backend.transfer_log import log_transfer_complete, log_transfer_failed, log_transfer_start
 
@@ -1699,16 +1715,19 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
         state["is_transferring"] = True
         global_deck_state_cache[host] = state
 
-    success = await transfer_recording_from_deck(
-        host=host,
-        slot_id=slot_id,
-        remote_filename=remote_filename,
-        local_filename=local_filename,
-        destinations=destinations,
-        progress_callback=_progress_callback,
-    )
+    try:
+        result = await transfer_recording_from_deck(
+            host=host,
+            slot_id=slot_id,
+            remote_filename=remote_filename,
+            local_filename=local_filename,
+            destinations=destinations,
+            progress_callback=_progress_callback,
+        )
+    finally:
+        release_filename(local_filename)
 
-    if success:
+    if result.ok:
         state = dict(global_deck_state_cache.get(host, {}))
         state["name"] = state.get("name", deck_name)
         state["connected"] = True
@@ -1717,7 +1736,7 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
         state["file"] = local_filename
         state["is_transferring"] = False
         global_deck_state_cache[host] = state
-        log_transfer_complete(host, slot_id, remote_filename, local_filename, destinations)
+        log_transfer_complete(host, slot_id, remote_filename, local_filename, result.completed)
 
         from app.backend.core_daemon import _distribute_to_storage_destinations
         await _distribute_to_storage_destinations(local_filename, config, host)
@@ -1733,11 +1752,14 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
     state = dict(global_deck_state_cache.get(host, {}))
     state["name"] = state.get("name", deck_name)
     state["connected"] = bool(state.get("connected", True))
-    state["status"] = "Transfer Failed"
+    state["status"] = "Transfer Incomplete" if result.completed else "Transfer Failed"
     state["is_transferring"] = False
     global_deck_state_cache[host] = state
-    log_transfer_failed(host, slot_id, remote_filename)
-    raise HTTPException(status_code=502, detail="Failed to transfer recording from deck FTP storage.")
+    log_transfer_failed(host, slot_id, remote_filename, result.completed)
+    if result.completed:
+        from app.backend.core_daemon import _distribute_to_storage_destinations
+        await _distribute_to_storage_destinations(local_filename, config, host)
+    raise HTTPException(status_code=502, detail=result.error_summary())
 
 
 @app.post("/api/control/{host}/transfer-preview")
@@ -1875,6 +1897,10 @@ async def schedule_deck_playback(host: str, payload: dict[str, Any]):
     cue_clip_id = str(payload.get("clip_id") or "").strip()
     if not play_at:
         raise HTTPException(status_code=400, detail="play_at ISO datetime is required.")
+    try:
+        datetime.fromisoformat(play_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="play_at must be an ISO datetime.") from exc
     if cue_clip_id and (not cue_clip_id.isdigit()):
         raise HTTPException(status_code=400, detail="clip_id must be numeric when provided.")
 
@@ -2183,14 +2209,14 @@ async def save_settings_group(payload: dict[str, Any]):
     if not field_keys:
         raise HTTPException(status_code=400, detail="field_keys must contain at least one selected setting key.")
 
-    config = await get_config()
-    groups = dict((config.get("settings_groups") or {}))
-    groups[name] = {"targets": targets, "settings": settings, "field_keys": field_keys}
+    group = {"targets": targets, "settings": settings, "field_keys": field_keys}
 
-    config["settings_groups"] = groups
-    _atomic_json_write(CONFIG_FILE, normalize_config_payload(config))
+    def _save(current: dict[str, Any]) -> None:
+        current["settings_groups"][name] = group
 
-    return {"status": "ok", "name": name, "group": groups[name]}
+    update_config(CONFIG_FILE, _save, normalize_config_payload)
+
+    return {"status": "ok", "name": name, "group": group}
 
 
 @app.delete("/api/control/settings-groups/{group_name}")
@@ -2199,14 +2225,12 @@ async def delete_settings_group(group_name: str):
     if not name:
         raise HTTPException(status_code=400, detail="group_name is required.")
 
-    config = await get_config()
-    groups = dict((config.get("settings_groups") or {}))
-    if name not in groups:
-        raise HTTPException(status_code=404, detail="Settings group not found.")
+    def _delete(current: dict[str, Any]) -> None:
+        if name not in current["settings_groups"]:
+            raise HTTPException(status_code=404, detail="Settings group not found.")
+        del current["settings_groups"][name]
 
-    groups.pop(name, None)
-    config["settings_groups"] = groups
-    _atomic_json_write(CONFIG_FILE, normalize_config_payload(config))
+    update_config(CONFIG_FILE, _delete, normalize_config_payload)
 
     return {"status": "ok", "deleted": name}
 

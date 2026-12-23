@@ -16,8 +16,9 @@ class TestIsSuccessCode:
     def test_200(self):
         assert _is_success_code(200) is True
 
-    def test_100(self):
-        assert _is_success_code(100) is True
+    def test_1xx_is_failure(self):
+        assert _is_success_code(100) is False
+        assert _is_success_code(199) is False
 
     def test_299(self):
         assert _is_success_code(299) is True

@@ -5,20 +5,21 @@ stream control, stream key management, and real-time state updates.
 """
 
 import asyncio
+import copy
 import importlib.util
 import json
 import logging
 import os
 import re
-import threading
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write, setup_logging
@@ -33,6 +34,7 @@ from app.backend.wp_control import (
     get_stream_state,
     get_ui_settings,
     get_version,
+    is_stream_live,
     reboot_device,
     set_audio_settings,
     set_device_label,
@@ -77,13 +79,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "storage_destinations": [],
 }
 
-_wp_config_cache: dict[str, Any] | None = None
-_wp_config_cache_mtime: float = 0.0
-_wp_config_lock = threading.Lock()
-
 
 def _normalize_config(config: dict[str, Any]) -> dict[str, Any]:
-    merged = {**DEFAULT_CONFIG, **(config or {})}
+    merged = {**copy.deepcopy(DEFAULT_CONFIG), **(config or {})}
     if not isinstance(merged.get("webpresenters"), dict):
         merged["webpresenters"] = {}
     if not isinstance(merged.get("wp_stages"), dict):
@@ -118,29 +116,15 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(ConfigUnreadableError)
+async def _config_unreadable(_request: Request, exc: ConfigUnreadableError) -> JSONResponse:
+    logger.error("%s", exc)
+    return JSONResponse(status_code=500, content={"detail": f"{exc}. Settings were not changed."})
+
+
 async def _get_config() -> dict[str, Any]:
-    global _wp_config_cache, _wp_config_cache_mtime
-    try:
-        mtime = os.path.getmtime(CONFIG_FILE) if os.path.exists(CONFIG_FILE) else 0
-    except OSError:
-        mtime = 0
-    with _wp_config_lock:
-        if _wp_config_cache is not None and mtime == _wp_config_cache_mtime:
-            return dict(_wp_config_cache)
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f) or {}
-            with _wp_config_lock:
-                _wp_config_cache = data
-                _wp_config_cache_mtime = mtime
-            return dict(data)
-        except Exception:
-            pass
-    with _wp_config_lock:
-        _wp_config_cache = {}
-        _wp_config_cache_mtime = 0
-    return {}
+    # Always read from disk: the HyperDeck service writes to the same file.
+    return read_config(CONFIG_FILE)
 
 
 def _parse_wp_host_port(host_value: Any) -> tuple[str, int]:
@@ -163,17 +147,12 @@ async def get_wp_config():
 
 @app.post("/api/wp/config")
 async def save_wp_config(payload: dict[str, Any]):
-    config = await _get_config()
-    if "webpresenters" in payload:
-        config["webpresenters"] = payload["webpresenters"]
-    if "wp_default_quality" in payload:
-        config["wp_default_quality"] = payload["wp_default_quality"]
-    if "wp_auto_apply_event" in payload:
-        config["wp_auto_apply_event"] = bool(payload["wp_auto_apply_event"])
-    atomic_json_write(CONFIG_FILE, _normalize_config(config))
-    global _wp_config_cache, _wp_config_cache_mtime
-    with _wp_config_lock:
-        _wp_config_cache = None
+    def _merge(config: dict[str, Any]) -> None:
+        for key in ("webpresenters", "wp_default_quality", "wp_auto_apply_event"):
+            if key in payload:
+                config[key] = payload[key]
+
+    update_config(CONFIG_FILE, _merge, _normalize_config)
     return {"status": "ok"}
 
 
@@ -213,40 +192,25 @@ async def save_presenter(payload: dict[str, Any]):
     if not host:
         raise HTTPException(status_code=400, detail="host (IP) is required.")
 
-    config = await _get_config()
-    presenters = config.get("webpresenters", {})
-    if port and port != WP_PORT:
-        presenters[name] = {"ip": host, "port": port}
-    else:
-        presenters[name] = host
-    config["webpresenters"] = presenters
+    def _save(config: dict[str, Any]) -> None:
+        custom_port = port and port != WP_PORT
+        config["webpresenters"][name] = {"ip": host, "port": port} if custom_port else host
+        if role:
+            config["wp_presenter_roles"][name] = role
+        if stage:
+            config["wp_stages"][name] = stage
 
-    if role:
-        roles = config.get("wp_presenter_roles", {})
-        roles[name] = role
-        config["wp_presenter_roles"] = roles
-    if stage:
-        stages = config.get("wp_stages", {})
-        stages[name] = stage
-        config["wp_stages"] = stages
-
-    atomic_json_write(CONFIG_FILE, _normalize_config(config))
+    update_config(CONFIG_FILE, _save, _normalize_config)
     return {"status": "ok", "name": name}
 
 
 @app.delete("/api/wp/presenters/{name}")
 async def delete_presenter(name: str):
-    config = await _get_config()
-    presenters = config.get("webpresenters", {})
-    presenters.pop(name, None)
-    config["webpresenters"] = presenters
-    roles = config.get("wp_presenter_roles", {})
-    roles.pop(name, None)
-    config["wp_presenter_roles"] = roles
-    stages = config.get("wp_stages", {})
-    stages.pop(name, None)
-    config["wp_stages"] = stages
-    atomic_json_write(CONFIG_FILE, _normalize_config(config))
+    def _delete(config: dict[str, Any]) -> None:
+        for key in ("webpresenters", "wp_presenter_roles", "wp_stages"):
+            config[key].pop(name, None)
+
+    update_config(CONFIG_FILE, _delete, _normalize_config)
     return {"status": "ok"}
 
 
@@ -459,8 +423,8 @@ async def update_device_settings(host: str, payload: dict[str, Any]):
     # Pop the client-side guard flag so it isn't forwarded to the device.
     force = bool(payload.pop("force", False))
     try:
-        streaming = "on" == str((await get_stream_state(host)).get("Streaming", "")).strip().lower()
-        if streaming and not force:
+        live = is_stream_live((await get_stream_state(host)).get("status"))
+        if live and not force:
             log_wp_apply(host, "device_settings", details=payload, status="blocked",
                          error="device streaming; force required")
             raise HTTPException(
