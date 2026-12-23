@@ -5844,6 +5844,13 @@ async function wpLoadAutoApplyEvent() {
     } catch (_) {}
 }
 
+function wpDescribeBroadcast(broadcast) {
+    if (!broadcast) return '';
+    const start = new Date(broadcast.start_time);
+    const when = broadcast.is_live ? 'live now' : (Number.isNaN(start.getTime()) ? 'upcoming' : `planned for ${start.toLocaleString()}`);
+    return `"${broadcast.title}" (${when})`;
+}
+
 async function wpFetchKeys() {
     const select = document.getElementById('wp-key-plugin-select');
     const status = document.getElementById('wp-key-plugin-status');
@@ -5859,14 +5866,15 @@ async function wpFetchKeys() {
             if (status) status.textContent = data.error;
             return;
         }
+        const { broadcast, ...settings } = data;
         const saveUrl = wpApiUrl(`/api/wp/active`);
         await fetch(saveUrl, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(data),
+            body: JSON.stringify(settings),
         });
         wpLoadActiveToForm();
-        if (status) status.textContent = `Keys loaded for "${data.primary_url || 'custom'}"`;
+        if (status) status.textContent = `Keys loaded for ${wpDescribeBroadcast(broadcast) || `"${data.primary_url || 'custom'}"`}`;
         showToast('Stream keys fetched and applied', 'success');
     } catch (_) {
         if (status) status.textContent = 'Failed to fetch keys.';
@@ -6373,7 +6381,7 @@ function showYoutubeSetupGuide() {
             </ol>
 
             <div class="bg-slate-800/50 border border-slate-700 rounded p-3 text-xs text-slate-400">
-                <strong class="text-slate-300">Note:</strong> You need an active YouTube Live broadcast for key fetching to work.
+                <strong class="text-slate-300">Note:</strong> Keys come from the broadcast that is live, or else from the upcoming one that starts closest to now. Check the name shown after fetching.
                 Create one in YouTube Studio before clicking Fetch Keys.
             </div>
         </div>
