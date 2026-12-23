@@ -1,0 +1,167 @@
+"""API routes against simulated devices on real sockets."""
+import asyncio
+import json
+import socketserver
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+class _Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def _serve(handler):
+    server = _Server(("127.0.0.1", 0), handler)
+    server.received = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.fixture()
+def deck(monkeypatch, tmp_path):
+    """A simulated HyperDeck. ``replies`` maps a command to its response."""
+    from app.backend import hyperdeck_control, server
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.wfile.write(b"500 connection info:\r\nprotocol version: 1.11\r\n\r\n")
+            command = self.rfile.readline().decode().strip()
+            self.server.received.append(command)
+            self.wfile.write(self.server.replies.get(command, "200 ok").encode() + b"\r\n")
+
+    sim = _serve(Handler)
+    sim.replies = {}
+    port = sim.server_address[1]
+    real_send = hyperdeck_control.send_hyperdeck_command
+
+    async def _send(host, command, **kwargs):
+        return await real_send(host, command, port=port)
+
+    monkeypatch.setattr(hyperdeck_control, "send_hyperdeck_command", _send)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"hyperdecks": {"D": "127.0.0.1"}}))
+    monkeypatch.setattr(server, "CONFIG_FILE", str(config))
+    monkeypatch.setattr(server, "SCHEDULE_FILE", str(tmp_path / "schedule.json"))
+    monkeypatch.setattr(server, "ACTIVE_EVENT_FILE", str(tmp_path / "active.json"))
+    monkeypatch.setattr("app.backend.core_daemon.global_deck_state_cache", {})
+    yield sim
+    sim.shutdown()
+    sim.server_close()
+
+
+@pytest.mark.parametrize("reply", ["104 disk full", "110 no input", "111 remote control disabled"])
+def test_refused_record_is_an_error(deck, reply):
+    from app.backend import core_daemon, server
+
+    deck.replies["record"] = reply
+    client = TestClient(server.app)
+    res = client.post("/api/control/127.0.0.1/record")
+    assert res.status_code == 502
+    assert reply in res.json()["detail"]
+    assert client.post("/api/control/all/record").json()["results"][0]["success"] is False
+    assert core_daemon.global_deck_state_cache == {}
+
+
+def test_accepted_record_is_recording(deck):
+    from app.backend import core_daemon, server
+
+    assert TestClient(server.app).post("/api/control/127.0.0.1/record").status_code == 200
+    assert core_daemon.global_deck_state_cache["127.0.0.1"]["status"] == "Recording"
+
+
+def _play_at(play_at, clip_id="3"):
+    from app.backend import server
+
+    async def _run():
+        await server.schedule_deck_playback("127.0.0.1", {"play_at": play_at, "clip_id": clip_id})
+        await asyncio.wait_for(server._playback_schedule_tasks["127.0.0.1"], 10)
+        return server._playback_schedule_status["127.0.0.1"]
+
+    return asyncio.run(_run())
+
+
+@pytest.mark.parametrize("make_time", [
+    lambda t: t.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),  # sent by the browser
+    lambda t: t.astimezone(timezone(timedelta(hours=9))).isoformat(),
+    lambda t: t.replace(tzinfo=None).isoformat(),  # local time
+])
+def test_scheduled_playback_plays_on_time(deck, make_time):
+    start = time.monotonic()
+    status = _play_at(make_time(datetime.now().astimezone() + timedelta(seconds=0.5)))
+    assert status["state"] == "completed"
+    assert deck.received == ["goto: clip id: 3", "play"]
+    assert 0.4 < time.monotonic() - start < 5
+
+
+def test_scheduled_playback_failure_is_visible(deck):
+    deck.replies["play"] = "107 timeline empty"
+    status = _play_at(datetime.now().isoformat())
+    assert status["state"] == "failed"
+    assert status["error"]
+
+
+def test_scheduled_playback_unreachable_deck_is_visible(deck, monkeypatch):
+    from fastapi import HTTPException
+
+    async def _down(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="Could not connect")
+
+    monkeypatch.setattr("app.backend.hyperdeck_control.send_hyperdeck_command", _down)
+    status = _play_at(datetime.now().isoformat())
+    assert (status["state"], status["error"]) == ("failed", "Could not connect")
+
+
+@pytest.fixture()
+def presenter(monkeypatch, tmp_path):
+    """A simulated Web Presenter whose stream status is ``status``."""
+    from app.backend import wp_audit, wp_control
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.wfile.write(b"PROTOCOL PREAMBLE:\r\nVersion: 1.2\r\n\r\nEND PRELUDE:\r\n")
+            lines = []
+            while (line := self.rfile.readline().decode().strip()):
+                lines.append(line)
+            self.server.received.append(lines)
+            reply = "ACK\r\n\r\n"
+            if lines == ["STREAM STATE:"]:
+                reply += f"STREAM STATE:\r\nStatus: {self.server.status}\r\n\r\n"
+            self.wfile.write(reply.encode())
+
+    sim = _serve(Handler)
+    sim.status = "Idle"
+    port = sim.server_address[1]
+    real_send = wp_control.send_wp_command
+
+    async def _send(host, command, **kwargs):
+        return await real_send(host, command, port=port)
+
+    monkeypatch.setattr(wp_control, "send_wp_command", _send)
+    monkeypatch.setattr(wp_audit, "AUDIT_LOG", str(tmp_path / "audit.jsonl"))
+    yield sim
+    sim.shutdown()
+    sim.server_close()
+
+
+@pytest.mark.parametrize("status", ["Streaming", "Connecting", "Interrupted", "Flushing"])
+def test_live_presenter_settings_need_force(presenter, status):
+    from app.backend import wp_server
+
+    presenter.status = status
+    client = TestClient(wp_server.app)
+    assert client.post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto"}).status_code == 409
+    assert presenter.received == [["STREAM STATE:"]]
+    assert client.post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto", "force": True}).status_code == 200
+    assert presenter.received[-1] == ["STREAM SETTINGS:", "Video Mode: Auto"]
+
+
+def test_idle_presenter_settings_are_applied(presenter):
+    from app.backend import wp_server
+
+    res = TestClient(wp_server.app).post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto"})
+    assert res.status_code == 200

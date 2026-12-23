@@ -230,6 +230,9 @@ Naming template supports tokens including:
 ## Notes
 
 - Schedules are saved in `app/backend/schedule.json`.
+- Destination folders must already exist. The app does not create them, so an unplugged
+  drive is reported as an error on the deck card instead of filling the system disk.
+- A recording keeps the extension `.part` until its size has been verified.
 - Uploaded files are stored in `app/backend/uploads/`.
 - Plugin scripts are in `app/backend/plugins/`.
 - HyperDeck model fallback options are in `app/backend/model_capability_profiles.json`.
@@ -282,3 +285,7 @@ Example schedule event row:
   }
 }
 ```
+
+## License
+
+[MIT](LICENSE)

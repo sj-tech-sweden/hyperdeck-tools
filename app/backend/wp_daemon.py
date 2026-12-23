@@ -18,6 +18,7 @@ from app.backend.wp_control import (
     get_identity,
     get_stream_settings,
     get_stream_state,
+    is_stream_live,
     set_stream_settings,
 )
 
@@ -149,6 +150,10 @@ async def _wp_poll_single_presenter(
                     "model": "",
                     "label": "",
                 }
+
+
+def _is_live(state: dict[str, Any]) -> bool:
+    return bool(state.get("streaming")) or is_stream_live(state.get("status"))
 
 
 # --- Shared apply engine (used by API endpoints and auto-apply) ---
@@ -369,7 +374,7 @@ async def apply_settings_to_targets(
             results.append({"host": host, "name": device["name"], "status": "skipped", "reason": "empty settings"})
             continue
         state = global_presenter_state_cache.get(host, {})
-        if state.get("connected") and state.get("streaming"):
+        if state.get("connected") and _is_live(state):
             enqueue_wp_pending_change(host, device_settings)
             log_wp_apply(host, "apply_targets", details=device_settings, status="queued",
                          error="device streaming")
@@ -456,7 +461,7 @@ async def _wp_monitor_loop() -> None:
         pending = _load_pending_changes()
         for host, queued_settings in list(pending.items()):
             state = global_presenter_state_cache.get(host, {})
-            if state.get("connected") and not state.get("streaming"):
+            if state.get("connected") and not _is_live(state):
                 port = state.get("port", WP_PORT)
                 # Resolve port from config if not present in cached state.
                 if "port" not in state:

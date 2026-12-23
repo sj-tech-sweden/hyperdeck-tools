@@ -7,7 +7,6 @@ __pycache__
 tests/
 docs/
 *.md
-LICENSE
 .gitignore
 renovate.json
 pyproject.toml
