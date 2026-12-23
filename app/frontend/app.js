@@ -134,7 +134,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
             return `
                 <label class="${colClass} ${hiddenClass} text-xs text-slate-400 space-y-1">
                     <span class="block">${escHtml(field.label)}</span>
-                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
                         ${options}
                     </select>
                 </label>
@@ -150,7 +150,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
         return `
             <label class="${colClass} ${hiddenClass} text-xs text-slate-400 space-y-1">
                 <span class="block">${escHtml(field.label)}</span>
-                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
             </label>
         `;
     }).join('');
@@ -158,7 +158,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
     container.innerHTML = `
         <div class="grid grid-cols-2 gap-3">${html}</div>
         <div class="mt-1 flex justify-end">
-            <button type="button" onclick="toggleSlateFields(this)" class="text-[10px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">Show all fields</button>
+            <button type="button" onclick="toggleSlateFields(this)" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Show all fields</button>
         </div>
     `;
 }
@@ -810,7 +810,7 @@ async function updateDashboardMetrics() {
                 : (isPlaying ? 'bg-sky-500 animate-pulse' : (item.connected ? 'bg-emerald-500' : 'bg-rose-500'));
             const badgeClass = isRecording
                 ? 'bg-red-500/20 text-red-300 border-red-500/30'
-                : (isPlaying ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 ring-slate-700');
+                : (isPlaying ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 border-slate-700');
             const statusLabel = item.connected ? (item.status === 'Online' ? 'Online' : item.status) : item.status;
             // JSON literals are HTML-escaped before inserting into inline attributes.
             const jsIpAttr = escHtml(JSON.stringify(ip));
@@ -826,15 +826,15 @@ async function updateDashboardMetrics() {
             <div class="rounded-lg border border-slate-800 bg-slate-900 p-5 shadow-sm">
                 <div class="flex items-center justify-between mb-4">
                     <div>
-                        <h3 class="font-semibold text-white text-base">${escHtml(item.name)}</h3>
+                        <h3 class="font-semibold text-slate-100 text-base">${escHtml(item.name)}</h3>
                         <p class="text-xs text-slate-400 font-mono">${escHtml(ip)}</p>
                     </div>
                     <span class="inline-flex items-center gap-x-1.5 rounded-full px-2 py-1 text-xs font-medium border ${badgeClass}">
-                        <svg class="h-1.5 w-1.5 ${pulseClass} rounded-full" viewBox="0 0 6 6" aria-hidden="true"><circle cx="3" cy="3" r="3" /></svg>
+                        <span class="h-1.5 w-1.5 rounded-full ${pulseClass}" aria-hidden="true"></span>
                         ${escHtml(statusLabel)}
                     </span>
                 </div>
-                ${item.stage ? `<div class="text-[11px] text-indigo-300 mb-2">Stage: ${escHtml(item.stage)}</div>` : ''}
+                ${item.stage ? `<div class="text-[11px] text-slate-400 mb-2">Stage: ${escHtml(item.stage)}</div>` : ''}
                 ${(item.transport_status && String(item.transport_status) !== String(statusLabel)) ? `<div class="text-[11px] text-slate-300 mb-1">Transport: <span class="text-white">${escHtml(item.transport_status)}</span></div>` : ''}
                 ${item.next_event ? `<div class="text-[11px] text-slate-300 mb-1">Next: <span class="text-white">${escHtml(item.next_event.planned_title || 'Unnamed Event')}</span> (${escHtml(item.next_event.start_time || 'No time')})</div>` : '<div class="text-[11px] text-slate-500 mb-1">Next: No matching schedule event found</div>'}
                 ${item.matched_event ? `<div class="text-[11px] mb-2 ${item.auto_selected ? 'text-emerald-300' : 'text-slate-400'}">Auto Match: ${escHtml(item.matched_event.planned_title)} (${escHtml(item.matched_event.minutes_diff)} min diff)</div>` : '<div class="text-[11px] text-slate-500 mb-2">Auto Match: None within drift window</div>'}
@@ -846,7 +846,7 @@ async function updateDashboardMetrics() {
                             <span>${progressPct}%</span>
                         </div>
                         <div class="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden">
-                            <div class="bg-indigo-500 h-1.5 rounded-full transition-all duration-300" style="width: ${progressPct}%"></div>
+                            <div class="bg-brand-500 h-1.5 rounded-full transition-all duration-300" style="width: ${progressPct}%"></div>
                         </div>
                         ${transferEta ? `<div class="text-[10px] text-slate-500">ETA: ${escHtml(transferEta)}</div>` : ''}
                     </div>
@@ -859,24 +859,24 @@ async function updateDashboardMetrics() {
                 <div class="mt-4 flex items-center gap-2 border-t border-slate-800 pt-3">
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'record')"
                         ${isRecording ? 'disabled' : ''}
-                        class="flex-1 rounded px-2 py-1.5 text-xs font-semibold text-white transition cursor-pointer ${isRecording ? 'bg-red-900/50 text-red-300/50 cursor-not-allowed' : 'bg-red-600/90 hover:bg-red-500'}">
-                        ⏺ ${isRecording ? 'Recording' : 'Record'}
+                        class="flex-1 whitespace-nowrap rounded px-2 py-1.5 text-xs font-semibold text-white transition cursor-pointer ${isRecording ? 'bg-red-900/50 text-red-300/50 cursor-not-allowed' : 'bg-red-600/90 hover:bg-red-500'}">
+                        <span class="icon icon-record" aria-hidden="true"></span> ${isRecording ? 'Recording' : 'Record'}
                     </button>
                     <button onclick="playDeckNowFromCard(${jsIpAttr})"
                         class="flex-1 rounded bg-emerald-600/90 hover:bg-emerald-500 px-2 py-1.5 text-xs font-semibold text-white transition cursor-pointer">
-                        ▶ Play
+                        <span class="icon icon-play" aria-hidden="true"></span> Play
                     </button>
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'stop')"
                         class="flex-1 rounded bg-slate-700 hover:bg-slate-600 px-2 py-1.5 text-xs font-semibold text-white transition cursor-pointer">
-                        ⏹ Stop
+                        <span class="icon icon-stop" aria-hidden="true"></span> Stop
                     </button>
                     <button type="button" onclick="openDeckRecordings(${jsIpAttr}, ${jsNameAttr})"
                         class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" aria-label="Deck recordings">
-                        📼
+                        <span class="icon icon-recordings" aria-hidden="true"></span>
                     </button>
                     <button type="button" onclick="openDeckSettings(${jsIpAttr}, ${jsNameAttr})"
                         class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer" aria-label="Deck settings">
-                        ⚙
+                        <span class="icon icon-settings" aria-hidden="true"></span>
                     </button>
                 </div>
             </div>`;
@@ -887,11 +887,11 @@ async function updateDashboardMetrics() {
         if (recordAllBtn) {
             if (allRecording && Object.keys(state).length > 0) {
                 recordAllBtn.disabled = true;
-                recordAllBtn.innerText = '⏺ All Recording';
+                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> All Recording';
                 recordAllBtn.className = 'rounded-md bg-red-900/50 px-4 py-2 text-sm font-semibold text-red-300/50 cursor-not-allowed transition';
             } else {
                 recordAllBtn.disabled = false;
-                recordAllBtn.innerText = '⏺ Record All';
+                recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> Record All';
                 recordAllBtn.className = 'rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer';
             }
         }
@@ -952,8 +952,8 @@ function createDestinationRowElement(path = '') {
     div.className = 'flex gap-2 items-center row-destination-item';
     div.innerHTML = `
         <input type="text" placeholder="/mnt/storage/ingest" aria-label="Destination path" value="${escHtml(path)}" class="dest-path block w-full rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none font-mono">
-        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer p-1" title="Browse host directory">📁</button>
-        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer">✕</button>
+        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer p-1" title="Browse host directory"><span class="icon icon-folder" aria-hidden="true"></span></button>
+        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
     `;
     return div;
 }
@@ -1329,7 +1329,7 @@ function createDeckRowElement(name='', ip='', stage='', port='9993') {
         <input type="text" placeholder="IP / Hostname" aria-label="IP address or hostname" value="${escHtml(ip)}" class="d-ip block w-1/4 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
         <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="d-port block w-1/6 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
         <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" class="d-stage block w-1/4 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-white ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer">✕</button>
+        <button onclick="this.parentElement.remove()" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
     `;
     return div;
 }
@@ -1441,7 +1441,7 @@ async function triggerDiscovery() {
                         <span class="font-mono font-medium">${escHtml(ip)}</span>
                         ${alreadyAdded ? `<div class="text-[11px] text-emerald-300 mt-0.5">Already added as ${escHtml(existingDeckName)}</div>` : ''}
                     </div>
-                    <button ${alreadyAdded ? 'disabled' : `onclick="addDeckToConfigRow('New_HyperDeck', '${escAttr(ip)}')"`} class="text-xs px-2 py-1 rounded border transition ${alreadyAdded ? 'bg-emerald-600/10 text-emerald-300 border-emerald-500/30 cursor-not-allowed' : 'bg-indigo-600/30 text-indigo-400 border-indigo-500/30 hover:bg-indigo-600 hover:text-white cursor-pointer'}">
+                    <button ${alreadyAdded ? 'disabled' : `onclick="addDeckToConfigRow('New_HyperDeck', '${escAttr(ip)}')"`} class="text-xs px-2 py-1 rounded border transition ${alreadyAdded ? 'bg-emerald-600/10 text-emerald-300 border-emerald-500/30 cursor-not-allowed' : 'bg-brand-600/30 text-brand-400 border-brand-500/30 hover:bg-brand-600 hover:text-white cursor-pointer'}">
                         ${alreadyAdded ? 'Already Added' : '+ Add to System'}
                     </button>
                 `;
@@ -1503,7 +1503,7 @@ async function navigateFolder(targetPath = "") {
             li.className = "flex justify-between items-center py-2 px-3 hover:bg-slate-900 text-slate-300 transition group rounded";
             li.innerHTML = `
                 <button onclick="navigateFolder('${escAttr(nestedFullPath.replace(/\\/g, '\\\\'))}')" class="text-left w-full flex items-center gap-2 font-medium hover:text-white cursor-pointer truncate">
-                    <span>📁</span> <span class="truncate">${escHtml(dirName)}</span>
+                    <span><span class="icon icon-folder" aria-hidden="true"></span></span> <span class="truncate">${escHtml(dirName)}</span>
                 </button>
             `;
             list.appendChild(li);
@@ -1616,7 +1616,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
 
     const div = document.createElement('div');
     const isActive = item.id && item.id === globallyActiveEventId;
-    div.className = `schedule-row-item rounded border px-2.5 py-2.5 ${isActive ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-slate-800 bg-slate-900'}`;
+    div.className = `schedule-row-item rounded border px-2.5 py-2.5 ${isActive ? 'border-brand-500/60 bg-brand-500/10' : 'border-slate-800 bg-slate-900'}`;
     div.dataset.rowKey = rowKey;
     div.dataset.platform = item.platform || '';
     div.draggable = true;
@@ -1631,21 +1631,21 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                 <span class="block">Planned Title ${hintBadge('Human-readable event name used for matching and filename tokens.')}</span>
                 <input type="text" title="Human-readable event name used for matching and filename tokens." placeholder="Evening Service" value="${item.planned_title || ''}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
             </label>
-            <button onclick="deleteScheduleRow(this)" class="col-span-1 self-center mt-4 text-rose-400/90 hover:text-rose-300 text-[12px] px-1 cursor-pointer" title="Delete this metadata row">✕</button>
+            <button onclick="deleteScheduleRow(this)" class="col-span-1 self-center mt-4 text-rose-400/90 hover:text-rose-300 text-[12px] px-1 cursor-pointer" title="Delete this metadata row"><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
         <div class="mt-2 grid grid-cols-12 gap-2 items-end">
             <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
                 <span class="block">Date ${hintBadge('Capture date used for schedule matching.')}</span>
                 <div class="flex items-center gap-1">
                     <input type="date" title="Capture date used for schedule matching." value="${datePart}" class="sch-date block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-                    <button type="button" onclick="openSiblingPicker(this, 'date')" title="Open date picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer">📅</button>
+                    <button type="button" onclick="openSiblingPicker(this, 'date')" title="Open date picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer"><span class="icon icon-calendar" aria-hidden="true"></span></button>
                 </div>
             </label>
             <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
                 <span class="block">Time ${hintBadge('Capture start time used for drift matching.')}</span>
                 <div class="flex items-center gap-1">
                     <input type="time" step="60" title="Capture start time used for drift matching." value="${timePart}" class="sch-time block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
-                    <button type="button" onclick="openSiblingPicker(this, 'time')" title="Open time picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer">🕒</button>
+                    <button type="button" onclick="openSiblingPicker(this, 'time')" title="Open time picker" class="h-7 w-7 rounded border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 cursor-pointer"><span class="icon icon-clock" aria-hidden="true"></span></button>
                 </div>
             </label>
             <label class="col-span-4 text-[10px] text-slate-400 space-y-1">
@@ -1692,7 +1692,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
             </label>
             <div class="mt-1 flex justify-end gap-2">
                 <button type="button" onclick="toggleEventSlateFields(this)" class="text-[10px] text-slate-400 hover:text-slate-200 font-medium cursor-pointer">Show all fields</button>
-                <button type="button" onclick="insertEventSlateTemplate(this)" class="text-[10px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">Insert Slate Template</button>
+                <button type="button" onclick="insertEventSlateTemplate(this)" class="text-[10px] text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Insert Slate Template</button>
             </div>
         </div>
         <div class="mt-2 flex items-center gap-1.5">
@@ -1772,10 +1772,10 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
         </div>
         <div class="mt-1.5 flex justify-between items-center text-[10px]">
             <div class="flex gap-3">
-                <button onclick="selectActiveFromRow(this)" class="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">Set Active</button>
+                <button onclick="selectActiveFromRow(this)" class="text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Set Active</button>
                 <button onclick="wpPushEventToDevices(this)" class="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer">Push</button>
             </div>
-            ${isActive ? '<span class="rounded bg-indigo-600/30 px-1.5 py-0.5 text-indigo-300">LIVE</span>' : ''}
+            ${isActive ? '<span class="rounded bg-brand-600/30 px-1.5 py-0.5 text-brand-300">LIVE</span>' : ''}
         </div>
     `;
     return div;
@@ -1984,7 +1984,7 @@ function renderPluginInputs(containerId, prefix, inputs) {
         input.type = inp.type || 'text';
         input.id = `${prefix}-input-${inp.name}`;
         input.name = inp.name;
-        input.className = 'w-24 rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500';
+        input.className = 'w-24 rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500';
         if (inp.placeholder) input.placeholder = inp.placeholder;
         if (inp.default === 'current_year') {
             input.value = new Date().getFullYear();
@@ -2076,7 +2076,7 @@ async function triggerPluginSync() {
         syncStatus.innerText = 'Sync failed: Could not reach server plugin endpoint.';
     } finally {
         syncButton.disabled = false;
-        syncButton.innerText = '🔄 Fetch & Sync Schedule';
+        syncButton.innerHTML = '<span class="icon icon-refresh" aria-hidden="true"></span> Fetch &amp; Sync Schedule';
     }
 }
 
@@ -2168,7 +2168,7 @@ function updatePluginDetails() {
     descriptionEl.innerText = selectedPlugin?.description || 'No plugin description available.';
     syncButton.disabled = selectedPlugin?.enabled === false;
     syncButton.classList.remove('opacity-50', 'cursor-not-allowed');
-    syncButton.innerText = '🔄 Fetch & Sync Schedule';
+    syncButton.innerHTML = '<span class="icon icon-refresh" aria-hidden="true"></span> Fetch &amp; Sync Schedule';
     renderPluginInputs('plugin-inputs', 'plugin', selectedPlugin?.inputs || []);
     const supportsUpload = !!selectedPlugin?.supports_upload;
     uploadPanel.classList.toggle('hidden', !supportsUpload);
@@ -2188,7 +2188,7 @@ function updatePluginDetails() {
 
 /** Send a record or stop command to a single deck and surface feedback to the user. */
 async function sendDeckCommand(host, command) {
-    const label = command === 'record' ? '⏺ Recording' : '⏹ Stopped';
+    const label = command === 'record' ? 'Recording' : 'Stopped';
     try {
         const res = await hdFetch(`/api/control/${encodeURIComponent(host)}/${command}`, { method: 'POST' });
         let data;
@@ -2214,7 +2214,7 @@ async function sendCommandToAll(command) {
     const btn = document.getElementById(btnId);
     if (btn) {
         btn.disabled = true;
-        btn.innerText = command === 'record' ? '⏺ Recording…' : '⏹ Stopping…';
+        btn.innerHTML = command === 'record' ? '<span class="icon icon-record" aria-hidden="true"></span> Recording…' : '<span class="icon icon-stop" aria-hidden="true"></span> Stopping…';
     }
     try {
         const res = await hdFetch(`/api/control/all/${command}`, { method: 'POST' });
@@ -2235,7 +2235,7 @@ async function sendCommandToAll(command) {
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.innerText = command === 'record' ? '⏺ Record All' : '⏹ Stop All';
+            btn.innerHTML = command === 'record' ? '<span class="icon icon-record" aria-hidden="true"></span> Record All' : '<span class="icon icon-stop" aria-hidden="true"></span> Stop All';
         }
     }
 }
@@ -3279,7 +3279,7 @@ async function loadDeckRecordingsList() {
                 btn.textContent = 'Active';
                 btn.disabled = true;
             } else {
-                btn.className = 'text-[10px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1 hover:bg-indigo-600 hover:text-white transition cursor-pointer';
+                btn.className = 'text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer';
                 btn.textContent = 'Transfer';
                 btn.addEventListener('click', () => transferDeckRecording(name));
             }
@@ -4614,7 +4614,7 @@ function renderWpPresenterCards() {
             eventInfoHtml = `<div class="text-[11px] text-emerald-400 mb-2">LIVE: ${escHtml(devicePlatform)}</div>`;
         } else if (eventTitle) {
             const pushed = eventPlatform && devicePlatform && eventPlatform === devicePlatform;
-            eventInfoHtml = `<div class="text-[11px] mb-2 ${pushed ? 'text-indigo-400' : 'text-slate-500'}">Next: <span class="text-white">${escHtml(eventTitle)}</span>${pushed ? ' <span class="text-[9px] px-1 py-0.5 rounded bg-indigo-600/20 text-indigo-300">CONFIGURED</span>' : ' <span class="text-[9px] px-1 py-0.5 rounded bg-amber-600/20 text-amber-300">NOT PUSHED</span>'}</div>`;
+            eventInfoHtml = `<div class="text-[11px] mb-2 ${pushed ? 'text-brand-400' : 'text-slate-500'}">Next: <span class="text-white">${escHtml(eventTitle)}</span>${pushed ? ' <span class="text-[9px] px-1 py-0.5 rounded bg-brand-600/20 text-brand-300">CONFIGURED</span>' : ' <span class="text-[9px] px-1 py-0.5 rounded bg-amber-600/20 text-amber-300">NOT PUSHED</span>'}</div>`;
         }
 
         const card = document.createElement('div');
@@ -4647,8 +4647,8 @@ function renderWpPresenterCards() {
                 </div>
             </div>
             <div class="flex gap-2">
-                <button onclick="wpStreamStart('${escAttr(host)}')" ${streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer">▶ Stream</button>
-                <button onclick="wpStreamStop('${escAttr(host)}')" ${!streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer">■ End</button>
+                <button onclick="wpStreamStart('${escAttr(host)}')" ${streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Stream</button>
+                <button onclick="wpStreamStop('${escAttr(host)}')" ${!streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End</button>
             </div>
         `;
         container.appendChild(card);
@@ -4883,7 +4883,7 @@ async function wpOpenSettings(host) {
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Device Label</div>';
         html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-        html += `<button onclick="wpSaveDeviceLabel('${escAttr(host)}')" class="mt-2 text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Label</button>`;
+        html += `<button onclick="wpSaveDeviceLabel('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Label</button>`;
 
         (data.network_interfaces || []).forEach((ifc, idx) => {
             html += '<div class="border-t border-slate-800 my-3"></div>';
@@ -4894,19 +4894,19 @@ async function wpOpenSettings(host) {
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static Gateway</label><input id="wpds-net-gw-${idx}" value="${escAttr(ifc['Static Gateway'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static DNS Servers</label><input id="wpds-net-dns-${idx}" value="${escAttr(ifc['Static DNS Servers'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Priority</label><input id="wpds-net-prio-${idx}" value="${escAttr(ifc['Priority'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-            html += `<button onclick="wpSaveDeviceNetwork('${escAttr(host)}', ${idx})" class="mt-2 text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
+            html += `<button onclick="wpSaveDeviceNetwork('${escAttr(host)}', ${idx})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
         });
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Audio</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Monitor Out Audio Source</label><select id="wpds-audio-source" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(audio['Available Monitor Out Audio Sources'], audio['Current Monitor Out Audio Source'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceAudio('${escAttr(host)}')" class="mt-2 text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
+        html += `<button onclick="wpSaveDeviceAudio('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceUi('${escAttr(host)}')" class="mt-2 text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save UI</button>`;
+        html += `<button onclick="wpSaveDeviceUi('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save UI</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Stream Settings (editable)</div>';
@@ -4923,7 +4923,7 @@ async function wpOpenSettings(host) {
         `;
 
         html += '<div class="flex gap-2 mt-4">';
-        html += `<button onclick="wpSaveDeviceSettings('${escAttr(host)}')" class="flex-1 text-[11px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1.5 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
+        html += `<button onclick="wpSaveDeviceSettings('${escAttr(host)}')" class="flex-1 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
         html += `<button onclick="wpOpenSettings('${escAttr(host)}')" class="text-[11px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
         html += '</div>';
         html += '<p id="wpds-result" class="text-[10px] text-slate-400 mt-2 whitespace-pre-wrap"></p>';
@@ -5127,7 +5127,7 @@ function wpOnProfileSelected() {
         if (editBtn) editBtn.disabled = false;
         if (detachBtn) detachBtn.disabled = false;
         const status = document.getElementById('wp-cfg-status');
-        if (status) { status.textContent = `Loaded profile: ${profileName}`; status.className = 'text-[10px] text-indigo-400 mt-2'; }
+        if (status) { status.textContent = `Loaded profile: ${profileName}`; status.className = 'text-[10px] text-brand-400 mt-2'; }
     }).catch(() => {});
 }
 
@@ -5315,7 +5315,7 @@ async function loadWpProfiles() {
                             <span class="text-[10px] text-slate-500 ml-2">${escHtml(desc)}</span>
                         </div>
                         <div class="flex gap-1 ml-2 shrink-0">
-                            <button onclick="wpOpenApplyProfilePopup('${escAttr(p.name)}')" class="text-[10px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 rounded px-2 py-1 hover:bg-indigo-600 hover:text-white transition cursor-pointer">Apply ▸</button>
+                            <button onclick="wpOpenApplyProfilePopup('${escAttr(p.name)}')" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
                             <button onclick="wpEditProfile('${escAttr(p.name)}')" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
                             <button onclick="wpDeleteProfile('${escAttr(p.name)}')" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
                         </div>
@@ -6297,7 +6297,7 @@ async function youtubeSignIn() {
         const data = await res.json();
         if (data.auth_url) {
             status.textContent = 'Opening Google sign-in...';
-            status.className = 'text-[10px] text-indigo-400';
+            status.className = 'text-[10px] text-brand-400';
             window.open(data.auth_url, 'youtube_auth', 'width=500,height=600,left=200,top=200');
         } else {
             status.textContent = 'Failed to generate auth URL';
@@ -6336,21 +6336,21 @@ function showYoutubeSetupGuide() {
     title.textContent = 'YouTube Live Setup Guide';
     content.innerHTML = `
         <div class="space-y-4">
-            <h4 class="font-semibold text-white">Step 1: Create a Google Cloud Project</h4>
+            <h4 class="font-semibold text-slate-100">Step 1: Create a Google Cloud Project</h4>
             <ol class="list-decimal list-inside space-y-1 text-slate-400">
-                <li>Go to <a href="https://console.cloud.google.com/" target="_blank" class="text-indigo-400 hover:underline">Google Cloud Console</a></li>
+                <li>Go to <a href="https://console.cloud.google.com/" target="_blank" class="text-brand-400 hover:underline">Google Cloud Console</a></li>
                 <li>Create a new project (e.g. "HyperDeck YouTube Integration")</li>
                 <li>Select the project from the top dropdown</li>
             </ol>
 
-            <h4 class="font-semibold text-white">Step 2: Enable the YouTube Data API</h4>
+            <h4 class="font-semibold text-slate-100">Step 2: Enable the YouTube Data API</h4>
             <ol class="list-decimal list-inside space-y-1 text-slate-400">
                 <li>Go to <strong>APIs & Services > Library</strong></li>
                 <li>Search for "YouTube Data API v3"</li>
                 <li>Click <strong>Enable</strong></li>
             </ol>
 
-            <h4 class="font-semibold text-white">Step 3: Create OAuth2 Credentials</h4>
+            <h4 class="font-semibold text-slate-100">Step 3: Create OAuth2 Credentials</h4>
             <ol class="list-decimal list-inside space-y-1 text-slate-400">
                 <li>Go to <strong>APIs & Services > Credentials</strong></li>
                 <li>Click <strong>Create Credentials > OAuth client ID</strong></li>
@@ -6371,7 +6371,7 @@ function showYoutubeSetupGuide() {
                 <li>Copy the <strong>Client ID</strong> and <strong>Client Secret</strong></li>
             </ol>
 
-            <h4 class="font-semibold text-white">Step 4: Configure in This App</h4>
+            <h4 class="font-semibold text-slate-100">Step 4: Configure in This App</h4>
             <ol class="list-decimal list-inside space-y-1 text-slate-400">
                 <li>Paste your <strong>Client ID</strong> and <strong>Client Secret</strong> above</li>
                 <li>Click <strong>Save Credentials</strong></li>
