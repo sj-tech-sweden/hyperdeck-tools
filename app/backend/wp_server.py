@@ -28,6 +28,7 @@ from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import (
     atomic_json_write,
+    describe_error,
     restrict_data_file_permissions,
     service_info_script,
     setup_logging,
@@ -294,7 +295,7 @@ async def wp_stream_start(payload: dict[str, Any] | None = None):
             ok = await start_stream(host, port=port)
             results.append({"host": host, "success": ok})
         except Exception as e:
-            results.append({"host": host, "success": False, "error": str(e)})
+            results.append({"host": host, "success": False, "error": describe_error(e)})
     return {"results": results}
 
 
@@ -327,7 +328,7 @@ async def wp_stream_stop(payload: dict[str, Any] | None = None):
             ok = await stop_stream(host, port=port)
             results.append({"host": host, "success": ok})
         except Exception as e:
-            results.append({"host": host, "success": False, "error": str(e)})
+            results.append({"host": host, "success": False, "error": describe_error(e)})
     return {"results": results}
 
 
@@ -365,7 +366,7 @@ async def wp_stream_start_all():
             ok = await start_stream(host, port=port)
             results.append({"host": host, "success": ok})
         except Exception as e:
-            results.append({"host": host, "success": False, "error": str(e)})
+            results.append({"host": host, "success": False, "error": describe_error(e)})
     return {"results": results}
 
 
@@ -380,7 +381,7 @@ async def wp_stream_stop_all():
             ok = await stop_stream(host, port=port)
             results.append({"host": host, "success": ok})
         except Exception as e:
-            results.append({"host": host, "success": False, "error": str(e)})
+            results.append({"host": host, "success": False, "error": describe_error(e)})
     return {"results": results}
 
 
@@ -433,7 +434,7 @@ async def get_device_settings(host: str):
             "ui": ui,
         }
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to query device: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to query device. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/settings")
@@ -459,7 +460,7 @@ async def update_device_settings(host: str, payload: dict[str, Any]):
         raise
     except Exception as e:
         log_wp_apply(host, "device_settings", details=payload, status="error", error=str(e))
-        raise HTTPException(status_code=502, detail=f"Failed to update settings: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to update settings. {describe_error(e)}")
 
 
 @app.get("/api/wp/{host}/audio")
@@ -467,7 +468,7 @@ async def get_device_audio(host: str):
     try:
         return {"host": host, "audio": await get_audio_settings(host)}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to query device: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to query device. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/audio")
@@ -482,7 +483,7 @@ async def update_device_audio(host: str, payload: dict[str, Any]):
         raise
     except Exception as e:
         log_wp_apply(host, "device_audio", details=payload, status="error", error=str(e))
-        raise HTTPException(status_code=502, detail=f"Failed to update audio settings: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to update audio settings. {describe_error(e)}")
 
 
 @app.get("/api/wp/{host}/ui")
@@ -490,7 +491,7 @@ async def get_device_ui(host: str):
     try:
         return {"host": host, "ui": await get_ui_settings(host)}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to query device: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to query device. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/ui")
@@ -505,7 +506,7 @@ async def update_device_ui(host: str, payload: dict[str, Any]):
         raise
     except Exception as e:
         log_wp_apply(host, "device_ui", details=payload, status="error", error=str(e))
-        raise HTTPException(status_code=502, detail=f"Failed to update UI settings: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to update UI settings. {describe_error(e)}")
 
 
 @app.get("/api/wp/{host}/network")
@@ -517,7 +518,7 @@ async def get_device_network(host: str):
             "network_interfaces": await get_network_interfaces(host),
         }
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to query device: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to query device. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/network")
@@ -534,7 +535,7 @@ async def update_device_network(host: str, payload: dict[str, Any]):
         raise
     except Exception as e:
         log_wp_apply(host, "device_network", details={"index": index}, status="error", error=str(e))
-        raise HTTPException(status_code=502, detail=f"Failed to update network settings: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to update network settings. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/label")
@@ -551,7 +552,7 @@ async def update_device_label(host: str, payload: dict[str, Any]):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to update label: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to update label. {describe_error(e)}")
 
 
 @app.get("/api/wp/{host}/identity")
@@ -566,7 +567,7 @@ async def get_device_identity(host: str):
             pass
         return {"host": host, "identity": identity, "version": version}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to query device: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to query device. {describe_error(e)}")
 
 
 @app.post("/api/wp/{host}/reboot")

@@ -1,8 +1,10 @@
 """Shared utilities for the hyperdeck-tools backend."""
 
+import errno
 import json
 import logging
 import os
+import socket
 import sys
 import tempfile
 from logging.handlers import RotatingFileHandler
@@ -116,3 +118,20 @@ def service_info_script(service: str) -> str:
         "webPresenterPort": env("WP_PORT") or env("WP_HTTP_PORT") or "8009",
     }
     return f"window.HYPERDECK_TOOLS = {json.dumps(info)};\n"
+
+
+def describe_error(exc: BaseException) -> str:
+    """Say in plain words why a device or a file could not be reached."""
+    if isinstance(exc, TimeoutError):
+        return "It did not answer in time."
+    if isinstance(exc, ConnectionRefusedError):
+        return "It refused the connection."
+    if isinstance(exc, ConnectionError):
+        return "The connection was closed."
+    if isinstance(exc, socket.gaierror):
+        return "The address was not found."
+    if isinstance(exc, OSError) and exc.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN):
+        return "It cannot be reached on the network."
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.strerror}."
+    return str(exc)

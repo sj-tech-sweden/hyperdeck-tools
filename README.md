@@ -51,6 +51,10 @@ Open:
 - `http://localhost:8008` for HyperDecks
 - `http://localhost:8009` for Web Presenters
 
+The page is in English or Swedish and has a dark and a light theme. Both are chosen at the
+top of the page and remembered in that browser. The Swedish texts are in
+`app/frontend/swedish.js`.
+
 The first person to open the page chooses the password, so do that right after
 installing. See [Password and access](#password-and-access).
 
@@ -95,7 +99,7 @@ docker run -d \
 - `/data` holds all settings, schedules, uploads and logs. Keep it on a volume, or they
   are lost when the container is replaced.
 - Choose `/mnt/recordings` as the destination folder in the app.
-- `--network host` lets **Scan Network** find your devices, and works on Linux. On Docker
+- `--network host` lets **Scan network** find your devices, and works on Linux. On Docker
   Desktop, use `-p 8008:8008 -p 8009:8009` instead and add devices by IP address.
 
 See [docs/using-the-release-workflow.md](docs/using-the-release-workflow.md) for full Docker and binary usage guide.
@@ -223,11 +227,11 @@ journalctl -u hyperdeck-tools -f
 
 Plugin name: `excel_schedule_uploader`
 
-Use the upload panel in **Active Metadata Schedule** when this plugin is selected.
+Use the upload panel in **Schedule** when this plugin is selected.
 
 Bundled sample workbook:
 
-- [templates/schedule_template.xlsx](/Users/samueljorblad/Documents/scripts/hyperdeck-tools/templates/schedule_template.xlsx)
+- [templates/schedule_template.xlsx](templates/schedule_template.xlsx)
 
 ### Supported Excel format (.xlsx)
 
@@ -255,7 +259,7 @@ If `id` is missing, one is generated automatically.
 
 If you want a starting point, duplicate and edit the bundled template workbook:
 
-- [templates/schedule_template.xlsx](/Users/samueljorblad/Documents/scripts/hyperdeck-tools/templates/schedule_template.xlsx)
+- [templates/schedule_template.xlsx](templates/schedule_template.xlsx)
 
 ## Auto Event Selection
 

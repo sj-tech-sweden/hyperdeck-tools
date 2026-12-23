@@ -6,6 +6,9 @@
     <title>HyperDeck Tools: log in</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/app.css">
+    <script src="/preferences.js"></script>
+    <script src="/swedish.js"></script>
+    <script src="/language.js"></script>
 </head>
 <body class="flex min-h-screen items-center justify-center p-4 font-sans text-slate-100 antialiased">
     <main class="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-900 p-7 shadow-md">
@@ -25,6 +28,7 @@
             <button id="submit" type="submit" class="w-full cursor-pointer rounded-md bg-brand-600 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-500 disabled:cursor-default disabled:opacity-60">Log in</button>
         </form>
         <p id="error" class="mt-4 text-sm text-red-300" role="alert" hidden></p>
+        <button id="btn-language" type="button" class="mt-5 cursor-pointer text-sm text-slate-400 hover:text-slate-100" translate="no"></button>
     </main>
     <script>
         const byId = (id) => document.getElementById(id);

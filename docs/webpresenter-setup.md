@@ -70,31 +70,31 @@ Each tab only appears if the corresponding service is running. If you open port 
 - Assign roles: **Primary** or **Backup**
 - Assign **Stages** (e.g., "Main Stage", "Stage B")
 
-### Stream Configuration
+### Stream settings
 - **Protocol**: RTMP or SRT
 - **Platform**: YouTube, Twitch, Facebook, Restream.IO, Custom
 - **Quality**: Streaming High/Medium/Low, HyperDeck High/Medium/Low
-- **Video Mode**: Auto, 1080p59.94, 1080p50, 720p60, etc.
-- **Primary/Backup URLs and Keys**
+- **Video mode**: Auto, 1080p59.94, 1080p50, 720p60, etc.
+- **Primary and backup address and key**
 
-### Stream Profiles
-- Save current stream config as a named profile
-- Apply profiles to quickly switch configurations
+### Stream profiles
+- **Save as new profile** stores the settings in the form under a name
+- **Edit** opens a profile in the form, and **Save profile** stores your changes
 - Reuse profiles across events
 
-### Stream Key Plugins
+### Fetch stream keys
 - **Custom**: Manual entry of RTMP URLs and keys
 - **YouTube Live**: Auto-fetch keys from YouTube API (requires OAuth2 setup)
 
-### Schedule Management
+### Schedule
 - Add, edit, delete schedule events
 - Import CSV/XLSX files
 - Filter events (All, Today, Upcoming, Past)
-- **Stage events** — load event's stream config into the form
+- **Set active** chooses the event by hand, and **Send to devices** sends its stream settings to the Web Presenters on its stage
 - Each event can store its own stream keys and endpoints
 
-### Push to Devices
-- Push stream settings from the form to all Web Presenters via TCP
+### Send to Web Presenters
+- Send a saved profile, or the settings in the form, to the Web Presenters you choose
 - Settings include: platform, quality, video mode, stream key/URL
 
 ## Configuration
