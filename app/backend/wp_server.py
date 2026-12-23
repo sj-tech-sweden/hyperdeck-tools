@@ -6,6 +6,7 @@ stream control, stream key management, and real-time state updates.
 
 import asyncio
 import copy
+import html
 import importlib.util
 import json
 import logging
@@ -15,16 +16,18 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.backend import auth
+from app.backend.auth import OAUTH_STATE_SECONDS, AccessMiddleware, create_token, is_valid_token
+from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
 from app.backend.paths import data_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
-from app.backend.utils import atomic_json_write, setup_logging
-from app.backend.wp_audit import log_wp_apply
+from app.backend.utils import atomic_json_write, restrict_data_file_permissions, setup_logging
+from app.backend.wp_audit import log_wp_apply, redact_existing_log
 from app.backend.wp_control import (
     WP_PORT,
     get_audio_settings,
@@ -97,6 +100,8 @@ def _normalize_config(config: dict[str, Any]) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.backend.wp_daemon import start_wp_background_monitor, stop_wp_background_monitor
+    restrict_data_file_permissions()
+    redact_existing_log()
     start_wp_background_monitor()
     yield
     await stop_wp_background_monitor()
@@ -107,14 +112,8 @@ app = FastAPI(title="Web Presenter Tools", lifespan=lifespan)
 # Same authenticated integration surface as the HyperDeck service (see
 # app/backend/stagewire_integration.py for the auth and redaction contract).
 app.include_router(stagewire_integration_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=os.environ.get("WP_CORS_ORIGINS", "*").split(","),
-    allow_credentials=os.environ.get("WP_CORS_CREDENTIALS", "true").lower() == "true",
-    allow_headers=["*"],
-    allow_methods=["*"],
-)
+app.include_router(auth_router)
+app.add_middleware(AccessMiddleware)
 
 
 @app.exception_handler(ConfigUnreadableError)
@@ -233,10 +232,11 @@ async def get_wp_state():
 
 
 @app.get("/api/wp/events")
-async def wp_sse_events():
+async def wp_sse_events(request: Request):
     async def event_generator():
         last_state: dict = {}
-        while True:
+        # Stop when the password changes, not only when the page is closed.
+        while auth.is_authenticated(request):
             current = dict(global_presenter_state_cache)
             if current != last_state:
                 last_state = current
@@ -795,18 +795,23 @@ async def youtube_authorize(request: Request):
         "scope": YOUTUBE_SCOPES,
         "access_type": "offline",
         "prompt": "consent",
+        "state": create_token("youtube", OAUTH_STATE_SECONDS),
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
     return {"auth_url": auth_url, "redirect_uri": redirect_uri}
 
 
 @app.get("/api/wp/plugins/keys/youtube/callback")
-async def youtube_callback(request: Request, code: str = "", error: str = ""):
+async def youtube_callback(request: Request, code: str = "", error: str = "", state: str = ""):
     """Handle OAuth2 callback from Google, exchange code for tokens."""
     from starlette.responses import HTMLResponse
 
     if error:
         return HTMLResponse(_youtube_callback_html(False, f"Authorization denied: {error}"))
+
+    if not is_valid_token(state, "youtube"):
+        # Otherwise another website could connect its own YouTube account here.
+        return HTMLResponse(_youtube_callback_html(False, "This sign-in has expired. Start it again from the app."))
 
     if not code:
         return HTMLResponse(_youtube_callback_html(False, "No authorization code received."))
@@ -869,7 +874,7 @@ def _youtube_callback_html(success: bool, message: str) -> str:
 height:100vh;font-family:system-ui;background:#0f172a;color:#e2e8f0;">
 <div style="text-align:center;padding:2rem;">
 <div style="font-size:3rem;margin-bottom:1rem;color:{status_color};">{icon}</div>
-<h2 style="font-size:1.25rem;margin-bottom:0.5rem;">{message}</h2>
+<h2 style="font-size:1.25rem;margin-bottom:0.5rem;">{html.escape(message)}</h2>
 <p style="color:#94a3b8;font-size:0.875rem;">This window will close automatically.</p>
 </div>
 <script>

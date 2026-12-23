@@ -51,6 +51,31 @@ Open:
 - `http://localhost:8008` for HyperDecks
 - `http://localhost:8009` for Web Presenters
 
+The first person to open the page chooses the password, so do that right after
+installing. See [Password and access](#password-and-access).
+
+## Password and access
+
+Everyone shares one password, and one login covers both services. Until a password has
+been chosen, nothing can be controlled or read. A login lasts 30 days and is renewed
+each time the page is opened.
+
+- **Change it:** use **Change password** at the top of the page. Everyone else is logged out.
+- **Forgot it:** run `.venv/bin/python -m app.backend.auth` in the program folder, or
+  `docker exec -it hyperdeck-tools python -m app.backend.auth`.
+- **Set it from outside:** set `HYPERDECK_PASSWORD`. The password can then only be changed there.
+
+For scripts, log in once and reuse the cookie:
+
+```bash
+curl -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"password": "your-password"}' http://localhost:8008/api/auth/login
+curl -b cookies.txt http://localhost:8008/api/state
+```
+
+The app uses plain HTTP, so someone who can listen in on the network can read the
+password. Run it on a closed network, or behind a reverse proxy with HTTPS.
+
 ## Docker
 
 Multi-arch image available for `linux/amd64` and `linux/arm64` (Apple Silicon, Raspberry Pi, AWS Graviton).
@@ -87,8 +112,8 @@ local development; the Stagewire integration API is opt-in via
 | `WP_PORT` | `8009` | Port for the Web Presenter service |
 | `HYPERDECK_DATA_DIR` | `app/backend` (`/data` in Docker) | Folder for settings, schedules, uploads and transfer logs |
 | `HYPERDECK_RELOAD` | `false` | Auto-reload on code changes (set to `true` during development) |
-| `HYPERDECK_CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins (restrict in production) |
-| `HYPERDECK_CORS_CREDENTIALS` | `true` | Allow CORS credentials (cookies, auth headers) |
+| `HYPERDECK_PASSWORD` | unset (chosen in the browser) | Password for the web page and API |
+| `HYPERDECK_CORS_ORIGINS` | unset | Comma-separated list of other web addresses that may call the app. Its own pages are always allowed, and `*` is ignored |
 | `STAGEWIRE_INTEGRATION_TOKEN` | unset (integration disabled) | Bearer token required by `/api/integration/stagewire/*` on both services; see [docs/stagewire-integration.md](docs/stagewire-integration.md) |
 
 ### Example: development with auto-reload
@@ -121,6 +146,7 @@ This will:
 - Install/update Python requirements. If that fails, the service is not restarted
 - Restore your stashed changes
 - On Linux with systemd, create the service if needed and restart it after the update
+- Install the NFS mount helper, and replace the sudo rule from earlier versions if you added it
 - Install USB auto-mount rules for new supported USB volumes under `/mnt/hyperdeck-usb/<UUID>`
 
 FAT-family and NTFS volumes are mounted for the service account. POSIX filesystems

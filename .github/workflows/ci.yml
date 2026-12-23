@@ -48,7 +48,10 @@ jobs:
           start
           curl -fsS http://localhost:8008/ | grep -q "<title>"
           curl -fsS http://localhost:8009/ | grep -q "<title>"
-          curl -fsS -H 'Content-Type: application/json' -d '{"global_stage": "Smoke"}' http://localhost:8008/api/config
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8008/api/config)" = 401
+          curl -fsS -c cookies -H 'Content-Type: application/json' -d '{"password": "smoke-test"}' http://localhost:8008/api/auth/setup
+          curl -fsS -b cookies http://localhost:8009/api/wp/config
+          curl -fsS -b cookies -H 'Content-Type: application/json' -d '{"global_stage": "Smoke"}' http://localhost:8008/api/config
           docker rm -f hdt
           start
-          curl -fsS http://localhost:8008/api/config | grep -q '"global_stage":"Smoke"'
+          curl -fsS -b cookies http://localhost:8008/api/config | grep -q '"global_stage":"Smoke"'

@@ -110,6 +110,51 @@ configure_nfs_client() {
   info "NFS client helper is ready."
 }
 
+configure_nfs_mount_helper() {
+  [ "$(uname -s)" = "Linux" ] || return 0
+  local helper_path="/usr/local/libexec/hyperdeck-nfs-mount"
+  local rule_path="/etc/sudoers.d/hyperdeck-tools"
+
+  command -v sudo >/dev/null 2>&1 || {
+    warn "sudo is unavailable; cannot install the NFS mount helper."
+    return 1
+  }
+  sudo -v || {
+    warn "Could not obtain administrator privileges; the NFS mount helper was not installed."
+    return 1
+  }
+  sudo install -D -o root -g root -m 0755 "$REPO_DIR/scripts/hyperdeck-nfs-mount" "$helper_path" || {
+    warn "Could not install the NFS mount helper."
+    return 1
+  }
+  info "The NFS mount helper is installed."
+
+  # Earlier versions allowed every mount command, which is enough to take over
+  # the machine. Replace that rule with one for the helper only.
+  local unsafe_rule='^[^#]*NOPASSWD:.*/bin/u?mount'
+  if sudo grep -qE "$unsafe_rule" "$rule_path" 2>/dev/null; then
+    resolve_service_user
+    local new_rule
+    new_rule="$(mktemp)"
+    printf '# Installed by update.sh. See deploy/hyperdeck-tools.sudoers.\n%s ALL=(root) NOPASSWD: %s\n' \
+      "$SERVICE_USER" "$helper_path" > "$new_rule"
+    if sudo visudo -cf "$new_rule" >/dev/null && sudo install -o root -g root -m 0440 "$new_rule" "$rule_path"; then
+      info "Replaced the sudo rule for NFS mounts with a safer one."
+      rm -f "$new_rule"
+    else
+      rm -f "$new_rule"
+      warn "Could not replace the unsafe sudo rule in $rule_path. Remove it, then see docs/nfs-auto-mount.md."
+      return 1
+    fi
+  fi
+  local other_rules
+  other_rules="$(sudo grep -rlE "$unsafe_rule" /etc/sudoers /etc/sudoers.d 2>/dev/null || true)"
+  if [ -n "$other_rules" ]; then
+    warn "These sudo rules allow mount commands without a password: $other_rules"
+    warn "If they were added for HyperDeck Tools, remove them. They are no longer needed, and can give full control of this machine."
+  fi
+}
+
 configure_usb_automount() {
   [ "$(uname -s)" = "Linux" ] || return 0
   if [ ! -d /run/systemd/system ] || ! command -v udevadm >/dev/null 2>&1; then
@@ -337,6 +382,10 @@ fi
 # --- Ensure the NFS mount helper is installed ---
 if ! configure_nfs_client; then
   warn "NFS mounts may fail until the NFS client package is installed."
+fi
+
+if ! configure_nfs_mount_helper; then
+  warn "NFS shares cannot be mounted automatically until the helper is installed."
 fi
 
 # --- Configure USB auto-mount before restarting the application ---

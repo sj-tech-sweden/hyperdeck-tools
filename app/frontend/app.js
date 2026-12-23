@@ -24,6 +24,29 @@ function wpApiUrl(path) { return WP_API_BASE + path; }
 function hdFetch(path, opts) { return fetch(hdApiUrl(path), opts); }
 function wpFetch(path, opts) { return fetch(wpApiUrl(path), opts); }
 
+// Send the login cookie to both services, and show the login page once it is no longer valid.
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (url, opts = {}) => {
+    const res = await nativeFetch(url, { credentials: 'include', ...opts });
+    if (res.status === 401) handleLoggedOut();
+    return res;
+};
+
+let loggedOutCheck = null;
+function handleLoggedOut() {
+    if (loggedOutCheck) return;
+    loggedOutCheck = (async () => {
+        const res = await nativeFetch('/api/auth/status');
+        const status = await res.json();
+        if (!status.authenticated) {
+            window.location.replace('/');
+            return;
+        }
+        // Reloading would not help: this service accepts the login, but the other one does not.
+        showToast('The other service did not accept your login. Both services must use the same data folder and password.', 'error', 0);
+    })().catch(() => { loggedOutCheck = null; });
+}
+
 let servicesAvailable = { hyperdeck: IS_HD, webpresenter: IS_WP };
 let activeTab = localStorage.getItem('activeTab') || (IS_WP ? 'webpresenter' : 'hyperdeck');
 
@@ -1016,7 +1039,7 @@ async function updateDestinationStatus(dest) {
         const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ config: dest.config || {} }),
+            body: JSON.stringify({ id: dest.id, config: dest.config || {} }),
         });
         const data = await res.json();
         if (data.ok) {
@@ -1113,7 +1136,7 @@ function onStoragePluginTypeChanged() {
         const fieldType = field.type === 'password' ? 'password' : 'text';
         wrapper.innerHTML = `
             <label class="block text-xs text-slate-400 mb-1">${escHtml(field.label)}${field.required ? ' *' : ''}</label>
-            <input id="sd-field-${escAttr(field.key)}" type="${fieldType}" placeholder="${escAttr(field.default || '')}" value="${escAttr(currentStorageDestConfig[field.key] || field.default || '')}" class="w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
+            <input id="sd-field-${escAttr(field.key)}" type="${fieldType}" ${fieldType === 'password' ? 'onfocus="this.select()" autocomplete="new-password"' : ''} placeholder="${escAttr(field.default || '')}" value="${escAttr(currentStorageDestConfig[field.key] || field.default || '')}" class="w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
         `;
         fieldsContainer.appendChild(wrapper);
     });
@@ -1137,7 +1160,7 @@ async function listSharepointSites() {
         const res = await fetch((HD_API_BASE || '') + '/api/storage/sharepoint/sites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ config }),
+            body: JSON.stringify({ id: document.getElementById('sd-edit-id').value, config }),
         });
         const data = await res.json();
         if (!data.ok) {
@@ -1185,7 +1208,7 @@ async function testStorageConnection() {
         const res = await hdFetch(`/api/storage-plugins/${encodeURIComponent(storageType)}/test`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ config }),
+            body: JSON.stringify({ id: document.getElementById('sd-edit-id').value, config }),
         });
         const data = await res.json();
         if (data.ok) {
@@ -3439,6 +3462,7 @@ async function uploadDeckPlaybackFile() {
     try {
         const data = await new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
+            xhr.withCredentials = true;
             xhr.open('POST', hdApiUrl(`/api/control/${encodeURIComponent(activeDeckRecordingsHost)}/upload-playback?slot_id=${encodeURIComponent(slotId)}`));
 
             xhr.upload.onprogress = (event) => {
@@ -4282,6 +4306,57 @@ async function loadPluginManagerSystem() {
     } catch(e) { console.error("Could not synchronize core schedule interface modules: ", e); }
 }
 
+// --- Shared password ---
+async function setUpPasswordButton() {
+    const status = await (await fetch('/api/auth/status')).json();
+    // The server refuses changes when the password comes from HYPERDECK_PASSWORD.
+    document.getElementById('btn-change-password').classList.toggle('hidden', !status.can_change_password);
+}
+
+async function logOut() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.replace('/');
+}
+
+function openPasswordModal() {
+    document.getElementById('password-modal').classList.remove('hidden');
+    document.getElementById('pw-current').focus();
+}
+
+function closePasswordModal() {
+    ['pw-current', 'pw-new', 'pw-repeat'].forEach(id => { document.getElementById(id).value = ''; });
+    document.getElementById('password-modal').classList.add('hidden');
+}
+
+async function changePassword(event) {
+    event.preventDefault();
+    const newPassword = document.getElementById('pw-new').value;
+    if (newPassword !== document.getElementById('pw-repeat').value) {
+        showToast('The new passwords are different.', 'warning');
+        return;
+    }
+    try {
+        const res = await fetch('/api/auth/password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                current_password: document.getElementById('pw-current').value,
+                new_password: newPassword,
+            }),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            showToast(typeof data.detail === 'string' ? data.detail : 'Could not change the password.', 'error');
+            return;
+        }
+        closePasswordModal();
+        showToast('Password changed.', 'success');
+    } catch (_) {
+        showToast('Could not reach HyperDeck Tools.', 'error');
+    }
+}
+setUpPasswordButton().catch(() => {});
+
 // Application execution setups
 pullConfigurationMatrix();
 let _dashboardPollInterval = null;
@@ -4289,7 +4364,7 @@ let _eventSource = null;
 
 function _startSSE() {
     if (_eventSource) return;
-    _eventSource = new EventSource(HD_API_BASE + '/api/events');
+    _eventSource = new EventSource(HD_API_BASE + '/api/events', { withCredentials: true });
     _eventSource.onmessage = (event) => {
         try {
             const state = JSON.parse(event.data);
@@ -4447,7 +4522,7 @@ function startWpSse() {
     if (wpPollInterval) { clearInterval(wpPollInterval); wpPollInterval = null; }
     const url = wpApiUrl(`/api/wp/events`);
     try {
-        wpSseSource = new EventSource(url);
+        wpSseSource = new EventSource(url, { withCredentials: true });
         wpSseSource.onmessage = (event) => {
             wpStateCache = JSON.parse(event.data);
             renderWpPresenterCards();

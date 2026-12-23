@@ -59,6 +59,8 @@
         <nav id="app-tabs" class="flex gap-1 border-b border-slate-800 mb-6 -mx-4 px-4">
             <button onclick="switchAppTab('hyperdeck')" id="tab-hyperdeck" class="tab-btn active">HyperDeck</button>
             <button onclick="switchAppTab('webpresenter')" id="tab-webpresenter" class="tab-btn">Web Presenter</button>
+            <button id="btn-change-password" onclick="openPasswordModal()" class="tab-btn ml-auto">Change password</button>
+            <button onclick="logOut()" class="tab-btn">Log out</button>
         </nav>
 
         <!-- HyperDeck Tab Panel -->
@@ -1196,6 +1198,28 @@
                 <button onclick="saveWpPresenter()" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white rounded cursor-pointer">Save</button>
             </div>
         </div>
+    </div>
+
+    <!-- Change Password Modal -->
+    <div id="password-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <form onsubmit="changePassword(event)" class="bg-slate-900 border border-slate-800 rounded-lg max-w-sm w-full p-6 shadow-2xl">
+            <h3 class="text-lg font-semibold text-white">Change password</h3>
+            <p class="mt-1 mb-4 text-xs text-slate-400">Everyone else is logged out and needs the new password.</p>
+            <input type="text" value="hyperdeck-tools" autocomplete="username" class="hidden">
+            <label class="block text-xs text-slate-400 mb-3">Current password
+                <input id="pw-current" type="password" required autocomplete="current-password" class="mt-1 w-full rounded bg-slate-950 border border-slate-800 text-sm px-2 py-1.5 text-slate-300">
+            </label>
+            <label class="block text-xs text-slate-400 mb-3">New password (at least 8 characters)
+                <input id="pw-new" type="password" required minlength="8" autocomplete="new-password" class="mt-1 w-full rounded bg-slate-950 border border-slate-800 text-sm px-2 py-1.5 text-slate-300">
+            </label>
+            <label class="block text-xs text-slate-400 mb-3">Repeat the new password
+                <input id="pw-repeat" type="password" required autocomplete="new-password" class="mt-1 w-full rounded bg-slate-950 border border-slate-800 text-sm px-2 py-1.5 text-slate-300">
+            </label>
+            <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
+                <button type="button" onclick="closePasswordModal()" class="px-4 py-2 text-sm text-slate-400 hover:text-white rounded border border-slate-800 cursor-pointer">Cancel</button>
+                <button type="submit" class="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-500 text-white rounded cursor-pointer">Change password</button>
+            </div>
+        </form>
     </div>
 
     <!-- Guide Modal -->
