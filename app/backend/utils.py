@@ -105,3 +105,14 @@ def atomic_json_write(file_path: str, data: Any) -> None:
         except OSError:
             pass
         raise
+
+
+def service_info_script(service: str) -> str:
+    """Tell the page which service sent it, and on which ports both services listen."""
+    env = os.environ.get
+    info = {
+        "service": service,
+        "hyperdeckPort": env("HD_PORT") or env("HYPERDECK_PORT") or "8008",
+        "webPresenterPort": env("WP_PORT") or env("WP_HTTP_PORT") or "8009",
+    }
+    return f"window.HYPERDECK_TOOLS = {json.dumps(info)};\n"

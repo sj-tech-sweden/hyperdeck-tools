@@ -112,8 +112,8 @@ docker run -d \
 
 Pass environment variables with `-e`, for example
 `-e HYPERDECK_CORS_ORIGINS=https://myhost.example.com`. The
-[README](../README.md#environment-variables) lists them. Keep the default ports for now:
-the web page expects 8008 and 8009.
+[README](../README.md#environment-variables) lists them. To use other ports, set
+`HYPERDECK_PORT` and `WP_PORT`; the web page asks the server which ports are in use.
 
 ### Multi-Architecture Support
 

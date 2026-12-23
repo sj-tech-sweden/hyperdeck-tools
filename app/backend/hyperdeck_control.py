@@ -9,18 +9,15 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.backend.config_store import configured_port, split_host_port
+
 HYPERDECK_PORT = 9993
 COMMAND_TIMEOUT = 5.0
 
 
 def parse_deck_host_port(deck_value: Any) -> tuple[str, int]:
     """Parse deck config value into (host, port). Supports legacy string format (IP only) and new dict format."""
-    if isinstance(deck_value, dict):
-        host = str(deck_value.get("ip", "")).strip()
-        port = int(deck_value.get("port", HYPERDECK_PORT))
-        return host, port
-    host = str(deck_value).strip()
-    return host, HYPERDECK_PORT
+    return split_host_port(deck_value, HYPERDECK_PORT)
 
 
 async def _read_response_block(reader: asyncio.StreamReader, timeout: float) -> str:
@@ -54,12 +51,14 @@ async def _read_response_block(reader: asyncio.StreamReader, timeout: float) -> 
 async def send_hyperdeck_command(
     host: str,
     command: str,
-    port: int = HYPERDECK_PORT,
+    port: int | None = None,
     timeout: float = COMMAND_TIMEOUT,
 ) -> str:
     """
     Open a TCP connection to a HyperDeck, discard the initial protocol
     banner, send *command*, and return the response text.
+
+    Without *port*, the port saved for this deck is used.
 
     Raises HTTPException (400 / 503 / 504) on validation, connection, or timeout errors.
     """
@@ -69,6 +68,8 @@ async def send_hyperdeck_command(
             detail="HyperDeck command must not contain line breaks.",
         )
 
+    if port is None:
+        port = configured_port("hyperdecks", host, HYPERDECK_PORT)
     try:
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(str(host), port), timeout=timeout
@@ -127,12 +128,14 @@ async def send_hyperdeck_prepare_confirm(
     host: str,
     prepare_command: str,
     confirm_template: str,
-    port: int = HYPERDECK_PORT,
+    port: int | None = None,
     timeout: float = 60.0,
 ) -> dict:
     """Run prepare + confirm in one session and return full details."""
     if "{token}" not in confirm_template:
         raise HTTPException(status_code=400, detail="confirm_template must contain '{token}' placeholder")
+    if port is None:
+        port = configured_port("hyperdecks", host, HYPERDECK_PORT)
     reader = writer = None
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
@@ -303,7 +306,7 @@ def build_configuration_command(settings: dict) -> list[str]:
 async def send_hyperdeck_commands_session(
     host: str,
     commands: list[str],
-    port: int = HYPERDECK_PORT,
+    port: int | None = None,
     timeout: float = COMMAND_TIMEOUT,
 ) -> list[str]:
     """Send multiple commands over one TCP session and return ordered responses."""
@@ -317,6 +320,8 @@ async def send_hyperdeck_commands_session(
                 detail="HyperDeck command must not contain line breaks.",
             )
 
+    if port is None:
+        port = configured_port("hyperdecks", host, HYPERDECK_PORT)
     reader, writer = await asyncio.wait_for(
         asyncio.open_connection(str(host), port), timeout=timeout
     )

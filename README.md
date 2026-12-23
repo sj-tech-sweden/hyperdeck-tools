@@ -132,6 +132,18 @@ HYPERDECK_CORS_ORIGINS=https://myhost.example.com \
 python run.py
 ```
 
+### Behind a reverse proxy
+
+To open both services on one address, send `/api/wp/` to the Web Presenter service and
+everything else to the HyperDeck service. For example, with Caddy:
+
+```
+hyperdeck.example.com {
+    reverse_proxy /api/wp/* localhost:8009
+    reverse_proxy localhost:8008
+}
+```
+
 ## Update
 
 Run the update script to pull the latest changes and install updated dependencies:

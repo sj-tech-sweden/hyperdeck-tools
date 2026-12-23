@@ -354,7 +354,7 @@
                             <h3 class="text-sm font-semibold text-slate-300">Stream Configuration</h3>
                             <div class="flex gap-2">
                                 <button onclick="wpLoadActiveToForm()" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Load</button>
-                                <button onclick="wpSaveStreamConfig()" class="text-[10px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2 py-1 hover:bg-emerald-600 hover:text-white transition cursor-pointer">Save</button>
+                                <button onclick="wpSaveStreamConfig()" id="btn-wp-save-stream" class="text-[10px] bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2 py-1 hover:bg-emerald-600 hover:text-white transition cursor-pointer">Save</button>
                             </div>
                         </div>
                         <div class="space-y-3 text-xs">
@@ -595,7 +595,7 @@
                     <div id="wp-youtube-config" class="hidden border-t border-slate-800 pt-3 mt-3">
                         <h4 class="text-xs font-semibold text-slate-400 mb-2">YouTube OAuth2 Configuration</h4>
                         <div class="space-y-2">
-                            <input id="yt-client-id" type="text" placeholder="Client ID" class="w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
+                            <input id="yt-client-id" oninput="youtubeSecretHint()" type="text" placeholder="Client ID" class="w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
                             <input id="yt-client-secret" type="password" placeholder="Client Secret" class="w-full rounded bg-slate-950 border border-slate-800 text-[11px] px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
                             <div class="flex gap-2">
                                 <button onclick="saveYoutubeConfig()" class="text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2.5 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Credentials</button>
@@ -613,10 +613,7 @@
                             <p id="yt-config-status" class="text-[10px] text-slate-500"></p>
                         </div>
                     </div>
-                                <p id="yt-config-status" class="text-[10px] text-slate-500"></p>
-                            </div>
-                        </div>
-                    </div>
+                </div>
 
                 </section>
             </main>
@@ -1242,6 +1239,7 @@
 
     <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
+    <script src="/service.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>

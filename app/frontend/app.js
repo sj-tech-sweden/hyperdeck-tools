@@ -13,12 +13,35 @@ let scheduleDataLoaded = false;
 let scheduleHasUnsavedChanges = false;
 
 // --- Service Detection & API Bases ---
-const THIS_PORT = window.location.port;
-const IS_WP = THIS_PORT === '8009';
-const IS_HD = THIS_PORT === '8008' || THIS_PORT === '';
+// /service.js tells which service sent this page, and on which ports both listen.
+const SERVICE_INFO = window.HYPERDECK_TOOLS || {
+    service: window.location.port === '8009' ? 'webpresenter' : 'hyperdeck',
+    hyperdeckPort: '8008',
+    webPresenterPort: '8009',
+};
+const IS_WP = SERVICE_INFO.service === 'webpresenter';
+const IS_HD = !IS_WP;
 
-const HD_API_BASE = IS_HD ? '' : `${window.location.protocol}//${window.location.hostname}:8008`;
-const WP_API_BASE = IS_WP ? '' : `${window.location.protocol}//${window.location.hostname}:8009`;
+let HD_API_BASE = '';
+let WP_API_BASE = '';
+
+/** Find the address of the other service. Nothing may call it before this has finished. */
+async function locateOtherService() {
+    const ownPort = IS_WP ? SERVICE_INFO.webPresenterPort : SERVICE_INFO.hyperdeckPort;
+    const otherPort = IS_WP ? SERVICE_INFO.hyperdeckPort : SERVICE_INFO.webPresenterPort;
+    let base = `${window.location.protocol}//${window.location.hostname}:${otherPort}`;
+
+    if (window.location.port !== ownPort) {
+        // Opened through a proxy or a mapped port. The proxy may serve both services on this address.
+        try {
+            const res = await fetch(IS_WP ? '/api/state' : '/api/wp/state', { signal: AbortSignal.timeout(3000) });
+            if (res.ok && (res.headers.get('content-type') || '').includes('json')) base = '';
+        } catch (_) {}
+    }
+
+    if (IS_WP) HD_API_BASE = base;
+    else WP_API_BASE = base;
+}
 
 function hdApiUrl(path) { return HD_API_BASE + path; }
 function wpApiUrl(path) { return WP_API_BASE + path; }
@@ -446,6 +469,11 @@ function escAttr(str) {
         .replace(/>/g, '&gt;');
 }
 
+/** Quote a value for use as a JavaScript argument in an inline event handler. */
+function jsArg(value) {
+    return escHtml(JSON.stringify(String(value ?? '')));
+}
+
 function openNativePicker(inputEl) {
     if (!inputEl) return;
     inputEl.focus();
@@ -585,6 +613,11 @@ const SCHEDULE_ROW_FIELDS = {
     '.sch-primary-key': 'primary_key',
     '.sch-backup-url': 'backup_url',
     '.sch-backup-key': 'backup_key',
+    // SRT addresses and passphrases share the RTMP fields.
+    '.sch-srt-primary': 'primary_url',
+    '.sch-srt-passphrase': 'primary_key',
+    '.sch-srt-backup': 'backup_url',
+    '.sch-srt-backup-passphrase': 'backup_key',
     '.sch-stream-profile': 'stream_profile',
 };
 
@@ -605,6 +638,13 @@ function takeScheduleRowEdits(rowEl) {
     Object.entries(SCHEDULE_ROW_FIELDS).forEach(([selector, name]) => {
         const field = rowEl.querySelector(selector);
         if (changed(field)) edits[name] = field.value.trim();
+    });
+    // The RTMP and SRT inputs for the same field must not drift apart.
+    Object.entries(SCHEDULE_ROW_FIELDS).forEach(([selector, name]) => {
+        const field = rowEl.querySelector(selector);
+        if (!field || !(name in edits) || field.value.trim() === edits[name]) return;
+        field.value = edits[name];
+        field.dataset.synced = field.value;
     });
 
     const dateEl = rowEl.querySelector('.sch-date');
@@ -893,8 +933,8 @@ async function refreshDashboard() {
                 : (isPlaying ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 border-slate-700');
             const statusLabel = item.connected ? (item.status === 'Online' ? 'Online' : item.status) : item.status;
             // JSON literals are HTML-escaped before inserting into inline attributes.
-            const jsIpAttr = escHtml(JSON.stringify(ip));
-            const jsNameAttr = escHtml(JSON.stringify(item.name || ''));
+            const jsIpAttr = jsArg(ip);
+            const jsNameAttr = jsArg(item.name);
             const parsedProgress = parseInt(item.progress, 10);
             const progressPct = Number.isFinite(parsedProgress) ? Math.max(0, Math.min(100, parsedProgress)) : 0;
             const transferEta = formatEtaSeconds(item.transfer_eta_seconds);
@@ -1093,8 +1133,8 @@ async function loadStorageDestinations() {
                     <div class="text-[10px] text-slate-500 mt-0.5">Queue: ${escHtml(queueText)}</div>
                 </div>
                 <div class="flex items-center gap-1">
-                    <button onclick="editStorageDestination('${escAttr(dest.id)}')" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
-                    <button onclick="deleteStorageDestination('${escAttr(dest.id)}', '${escAttr(dest.label)}')" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
+                    <button onclick="editStorageDestination(${jsArg(dest.id)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
+                    <button onclick="deleteStorageDestination(${jsArg(dest.id)}, ${jsArg(dest.label)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
                 </div>
             `;
             list.appendChild(row);
@@ -1237,7 +1277,7 @@ async function listSharepointSites() {
     const config = collectStorageConfigFields();
     container.innerHTML = '<div class="text-[10px] text-slate-500">Loading sites…</div>';
     try {
-        const res = await fetch((HD_API_BASE || '') + '/api/storage/sharepoint/sites', {
+        const res = await hdFetch('/api/storage/sharepoint/sites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: document.getElementById('sd-edit-id').value, config }),
@@ -1252,7 +1292,7 @@ async function listSharepointSites() {
             return;
         }
         container.innerHTML = data.sites.map(s => `
-                <button type="button" onclick="selectSharepointSite('${escAttr(s.site_url)}', '${escAttr(s.display || s.site_url)}')" class="block w-full text-left text-[10px] text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded px-2 py-1">
+                <button type="button" onclick="selectSharepointSite(${jsArg(s.site_url)}, ${jsArg(s.display || s.site_url)})" class="block w-full text-left text-[10px] text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded px-2 py-1">
                 <span class="font-medium">${escHtml(s.displayName || s.hostname || 'Site')}</span>
                 <span class="text-slate-500"> — ${escHtml(s.display || s.site_url)}</span>
             </button>
@@ -1419,7 +1459,49 @@ function addDeckToConfigRow(name='', ip='') {
     updateStageModeUI();
 }
 
+/** The decks in the settings form, including rows that are not saved yet. */
+function deckFormRows() {
+    return Array.from(document.querySelectorAll('.row-deck-item'), el => ({
+        name: el.querySelector('.d-name').value.trim(),
+        ip: el.querySelector('.d-ip').value.trim(),
+        port: el.querySelector('.d-port').value.trim(),
+    }));
+}
+
+/** Decks are stored by name and followed by address, so both must be unique. */
+function deckRowProblems() {
+    const rows = deckFormRows().filter(row => row.name || row.ip);
+    const repeated = key => {
+        const values = rows.map(row => row[key]).filter(Boolean);
+        return [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
+    };
+
+    const problems = [];
+    rows.filter(row => !row.ip).forEach(row => problems.push(`${row.name} has no IP address.`));
+    rows.filter(row => !row.name).forEach(row => problems.push(`The deck at ${row.ip} has no name.`));
+    rows.filter(row => row.port && !(Number(row.port) >= 1 && Number(row.port) <= 65535))
+        .forEach(row => problems.push(`${row.name || row.ip} has an invalid port.`));
+    repeated('name').forEach(name => problems.push(`More than one deck is named ${name}.`));
+    repeated('ip').forEach(ip => problems.push(`More than one deck has the address ${ip}.`));
+    return problems;
+}
+
+function addDiscoveredDeck(buttonEl, ip) {
+    const names = new Set(deckFormRows().map(row => row.name));
+    let name = 'New_HyperDeck';
+    for (let number = 2; names.has(name); number += 1) name = `New_HyperDeck_${number}`;
+    addDeckToConfigRow(name, ip);
+    buttonEl.disabled = true;
+    buttonEl.innerText = 'Added';
+    showToast(`${name} was added to the list. Rename it if you like, then save the settings.`, 'info', 6000);
+}
+
 async function saveConfigToServer() {
+    if (!localConfigCache.hyperdecks) {
+        // The form is still empty, and saving it would remove every deck.
+        showToast('The settings have not loaded, so nothing was saved. Reload the page.', 'error');
+        return;
+    }
     const filename_template = document.getElementById('cfg-template').value;
     const stage_mode = document.getElementById('cfg-stage-mode').value;
     const global_stage = document.getElementById('cfg-global-stage').value.trim();
@@ -1438,6 +1520,11 @@ async function saveConfigToServer() {
 
     const hyperdecks = {};
     const deck_stages = {};
+    const problems = deckRowProblems();
+    if (problems.length > 0) {
+        showToast(`Settings were not saved. ${problems.join(' ')}`, 'error', 8000);
+        return;
+    }
     document.querySelectorAll('.row-deck-item').forEach(el => {
         const name = el.querySelector('.d-name').value.trim();
         const ip = el.querySelector('.d-ip').value.trim();
@@ -1482,8 +1569,11 @@ async function saveConfigToServer() {
             }
             if (slateStatus) slateStatus.innerText = 'Slate metadata saved.';
             pullConfigurationMatrix();
+        } else {
+            const data = await res.json().catch(() => ({}));
+            showToast(`Settings were not saved. ${data.detail || `The server answered ${res.status}.`}`, 'error', 8000);
         }
-    } catch (e) { showToast("Error trying to commit target configurations modifications.", 'error'); }
+    } catch (e) { showToast('Settings were not saved. The server cannot be reached.', 'error'); }
 }
 
 async function triggerDiscovery() {
@@ -1501,18 +1591,14 @@ async function triggerDiscovery() {
         const data = await res.json();
         document.getElementById('discovery-subnet').innerText = `Scan Profile Target Base Range: ${data.subnet_scanned}`;
 
-        const existingDeckByEndpoint = new Map();
-        Object.entries(localConfigCache.hyperdecks || {}).forEach(([deckName, endpoint]) => {
-            existingDeckByEndpoint.set(String(endpoint || '').trim().toLowerCase(), deckName);
-        });
+        const existingDeckByEndpoint = new Map(deckFormRows().map(row => [row.ip, row.name || row.ip]));
         
         if(data.found.length === 0) {
             list.innerHTML = '<li class="text-sm p-4 text-slate-400 text-center">No responsive production decks identified on default listening vectors.</li>';
         } else {
             list.innerHTML = '';
             data.found.forEach(ip => {
-                const normalizedIp = String(ip || '').trim().toLowerCase();
-                const existingDeckName = existingDeckByEndpoint.get(normalizedIp);
+                const existingDeckName = existingDeckByEndpoint.get(ip);
                 const alreadyAdded = !!existingDeckName;
                 const li = document.createElement('li');
                 li.className = "py-2.5 flex justify-between items-center text-sm text-slate-200";
@@ -1521,7 +1607,7 @@ async function triggerDiscovery() {
                         <span class="font-mono font-medium">${escHtml(ip)}</span>
                         ${alreadyAdded ? `<div class="text-[11px] text-emerald-300 mt-0.5">Already added as ${escHtml(existingDeckName)}</div>` : ''}
                     </div>
-                    <button ${alreadyAdded ? 'disabled' : `onclick="addDeckToConfigRow('New_HyperDeck', '${escAttr(ip)}')"`} class="text-xs px-2 py-1 rounded border transition ${alreadyAdded ? 'bg-emerald-600/10 text-emerald-300 border-emerald-500/30 cursor-not-allowed' : 'bg-brand-600/30 text-brand-400 border-brand-500/30 hover:bg-brand-600 hover:text-white cursor-pointer'}">
+                    <button ${alreadyAdded ? 'disabled' : `onclick="addDiscoveredDeck(this, ${jsArg(ip)})"`} class="text-xs px-2 py-1 rounded border transition ${alreadyAdded ? 'bg-emerald-600/10 text-emerald-300 border-emerald-500/30 cursor-not-allowed' : 'bg-brand-600/30 text-brand-400 border-brand-500/30 hover:bg-brand-600 hover:text-white cursor-pointer'}">
                         ${alreadyAdded ? 'Already Added' : '+ Add to System'}
                     </button>
                 `;
@@ -1582,7 +1668,7 @@ async function navigateFolder(targetPath = "") {
             const nestedFullPath = `${data.current_path.endsWith('/') || data.current_path.endsWith('\\') ? data.current_path : data.current_path + '/'}${dirName}`;
             li.className = "flex justify-between items-center py-2 px-3 hover:bg-slate-900 text-slate-300 transition group rounded";
             li.innerHTML = `
-                <button onclick="navigateFolder('${escAttr(nestedFullPath.replace(/\\/g, '\\\\'))}')" class="text-left w-full flex items-center gap-2 font-medium hover:text-white cursor-pointer truncate">
+                <button onclick="navigateFolder(${jsArg(nestedFullPath)})" class="text-left w-full flex items-center gap-2 font-medium hover:text-white cursor-pointer truncate">
                     <span><span class="icon icon-folder" aria-hidden="true"></span></span> <span class="truncate">${escHtml(dirName)}</span>
                 </button>
             `;
@@ -1610,7 +1696,7 @@ function renderQuickAccessSidebar() {
         roots.forEach(root => {
             const label = root === '' ? '~ Home' : root;
             const li = document.createElement('li');
-            li.innerHTML = `<button onclick="navigateFolder('${escHtml(root.replace(/\\/g, '\\\\'))}')" class="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer truncate" title="${escHtml(root)}">${escHtml(label)}</button>`;
+            li.innerHTML = `<button onclick="navigateFolder(${jsArg(root)})" class="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer truncate" title="${escHtml(root)}">${escHtml(label)}</button>`;
             list.appendChild(li);
         });
     }).catch(() => {
@@ -1664,8 +1750,16 @@ async function selectActiveEventContext(id, plannedTitle) {
             
             updateActiveScheduleRows();
             wpUpdateStagedEventHud();
+            const { automatic } = await response.json();
+            if (automatic) {
+                showToast(plannedTitle
+                    ? `"${plannedTitle}" stays active until the next event is due.`
+                    : 'The active event is chosen automatically again.', 'info');
+            }
+            return;
         }
-    } catch(e) { console.error("Could not alter active operational tracking channel: ", e); }
+    } catch (_) {}
+    showToast('The active event was not changed. Check the connection and try again.', 'error');
 }
 
 async function clearActiveEventContext() {
@@ -2180,6 +2274,10 @@ async function uploadScheduleFile() {
 
         if (!res.ok) {
             uploadStatus.innerText = `Upload failed: ${data.detail || 'Unknown error'}`;
+            return;
+        }
+        if (data.status !== 'success') {
+            uploadStatus.innerText = data.message || 'The file had no events. The schedule was not changed.';
             return;
         }
 
@@ -4234,7 +4332,6 @@ Object.assign(window, {
     wpOnProtocolChanged,
     wpSaveAsProfile,
     wpEditProfile,
-    wpApplyProfile,
     wpOpenApplyProfilePopup,
     wpConfigureApTarget,
     wpApplyProfileWithTarget,
@@ -4404,8 +4501,6 @@ async function changePassword(event) {
 }
 setUpPasswordButton().catch(() => {});
 
-// Application execution setups
-pullConfigurationMatrix();
 let _refreshInterval = null;
 let _eventSource = null;
 
@@ -4447,8 +4542,14 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('offline', _refreshAll);
 window.addEventListener('online', _refreshAll);
-_startRefreshing();
-loadPluginManagerSystem();
+
+async function _startPage() {
+    await locateOtherService();
+    pullConfigurationMatrix();
+    _startRefreshing();
+    loadPluginManagerSystem();
+    await _detectServices();
+}
 
 // --- Keyboard Shortcuts ---
 document.addEventListener('keydown', (e) => {
@@ -4701,9 +4802,9 @@ function renderWpPresenterCards() {
                     <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(status)}</span>
                 </div>
                 <div class="flex gap-1">
-                    <button onclick="openWpPresenterModal('${escAttr(name)}')" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Edit</button>
-                    <button onclick="wpOpenSettings('${escAttr(host)}')" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Config</button>
-                    <button onclick="wpRemovePresenter('${escAttr(name)}')" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 transition cursor-pointer">Del</button>
+                    <button onclick="openWpPresenterModal(${jsArg(name)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Edit</button>
+                    <button onclick="wpOpenSettings(${jsArg(host)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Config</button>
+                    <button onclick="wpRemovePresenter(${jsArg(name)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 transition cursor-pointer">Del</button>
                 </div>
             </div>
             ${eventInfoHtml}
@@ -4719,8 +4820,8 @@ function renderWpPresenterCards() {
                 </div>
             </div>
             <div class="flex gap-2">
-                <button onclick="wpStreamStart('${escAttr(host)}')" ${streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Stream</button>
-                <button onclick="wpStreamStop('${escAttr(host)}')" ${!streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End</button>
+                <button onclick="wpStreamStart(${jsArg(host)})" ${streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Stream</button>
+                <button onclick="wpStreamStop(${jsArg(host)})" ${!streaming ? 'disabled' : ''} class="flex-1 text-[10px] ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End</button>
             </div>
         `;
         container.appendChild(card);
@@ -4750,39 +4851,79 @@ function updateWpGlobalStatus() {
     }
 }
 
-// --- WP Stream Control ---
-async function wpStreamStart(host) {
-    const url = wpApiUrl(`/api/wp/stream/start`);
+/** Send JSON to the Web Presenter service. Throws an error with the reason when it is refused. */
+async function wpSend(path, payload, method = 'POST') {
+    let res;
     try {
-        await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({hosts: [host]}) });
-        setTimeout(loadWpState, 500);
-    } catch (_) { showToast('Failed to start stream', 'error'); }
+        res = await wpFetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: payload === undefined ? undefined : JSON.stringify(payload),
+        });
+    } catch (_) {
+        throw new Error('The Web Presenter service cannot be reached.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(typeof data.detail === 'string' ? data.detail : `The server answered ${res.status}.`);
+    }
+    return data;
 }
 
-async function wpStreamStop(host) {
-    const url = wpApiUrl(`/api/wp/stream/stop`);
+function wpDeviceName(host) {
+    return Object.values(wpPresentersConfig).find(wp => wp.host === host)?.name || host;
+}
+
+/** Tell which devices did what was asked and which did not. Returns the message. */
+function wpReportResults(done, results = []) {
+    const groups = { done: [], queued: [], skipped: [], failed: [] };
+    results.forEach(result => {
+        const name = result.name || wpDeviceName(result.host);
+        if (result.success || result.status === 'applied') groups.done.push(name);
+        else if (result.status === 'queued') groups.queued.push(name);
+        else if (result.status === 'skipped') groups.skipped.push(`${name} (${result.reason})`);
+        else groups.failed.push(name);
+    });
+
+    const parts = [];
+    if (groups.done.length > 0) parts.push(`${done}: ${groups.done.join(', ')}.`);
+    if (groups.failed.length > 0) parts.push(`Failed: ${groups.failed.join(', ')}.`);
+    if (groups.queued.length > 0) parts.push(`Waiting until the stream ends: ${groups.queued.join(', ')}.`);
+    if (groups.skipped.length > 0) parts.push(`Skipped: ${groups.skipped.join(', ')}.`);
+    const message = parts.join(' ') || 'No Web Presenter matches this choice.';
+
+    if (groups.failed.length > 0) showToast(message, 'error', 10000);
+    else showToast(message, groups.done.length === results.length && results.length > 0 ? 'success' : 'warning', 6000);
+    return message;
+}
+
+// --- WP Stream Control ---
+async function wpControlStreams(action, done, payload) {
     try {
-        await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({hosts: [host]}) });
-        setTimeout(loadWpState, 500);
-    } catch (_) { showToast('Failed to stop stream', 'error'); }
+        const data = await wpSend(`/api/wp/stream/${action}`, payload);
+        wpReportResults(done, data.results);
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+    setTimeout(loadWpState, 500);
+}
+
+function wpStreamStart(host) {
+    return wpControlStreams('start', 'Stream started', { hosts: [host] });
+}
+
+function wpStreamStop(host) {
+    return wpControlStreams('stop', 'Stream ended', { hosts: [host] });
 }
 
 async function wpStartAll() {
     if (!confirm('Start streaming on ALL Web Presenters?')) return;
-    const url = wpApiUrl(`/api/wp/stream/start-all`);
-    try {
-        await fetch(url, { method: 'POST' });
-        setTimeout(loadWpState, 500);
-    } catch (_) { showToast('Failed to start streams', 'error'); }
+    await wpControlStreams('start-all', 'Stream started');
 }
 
 async function wpStopAll() {
     if (!confirm('Stop streaming on ALL Web Presenters?')) return;
-    const url = wpApiUrl(`/api/wp/stream/stop-all`);
-    try {
-        await fetch(url, { method: 'POST' });
-        setTimeout(loadWpState, 500);
-    } catch (_) { showToast('Failed to stop streams', 'error'); }
+    await wpControlStreams('stop-all', 'Stream ended');
 }
 
 // --- WP Presenter Config ---
@@ -4841,27 +4982,21 @@ async function saveWpPresenter() {
     if (!name) { showToast('Enter a device name', 'warning'); return; }
     if (!host) { showToast('Enter an IP address', 'warning'); return; }
 
-    const url = wpApiUrl(`/api/wp/presenters`);
     try {
-        await fetch(url, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({name, host, port, role, stage}),
-        });
+        await wpSend('/api/wp/presenters', { name, host, port, role, stage, previous_name: editName });
         closeWpPresenterModal();
         loadWpPresenters();
         showToast(editName ? 'Presenter updated' : 'Presenter added', 'success');
-    } catch (_) { showToast('Failed to save presenter', 'error'); }
+    } catch (error) { showToast(`The device was not saved. ${error.message}`, 'error'); }
 }
 
 async function wpRemovePresenter(name) {
     if (!confirm(`Remove presenter "${name}"?`)) return;
-    const url = wpApiUrl(`/api/wp/presenters/${encodeURIComponent(name)}`);
     try {
-        await fetch(url, { method: 'DELETE' });
+        await wpSend(`/api/wp/presenters/${encodeURIComponent(name)}`, undefined, 'DELETE');
         loadWpPresenters();
         showToast('Presenter removed', 'success');
-    } catch (_) { showToast('Failed to remove presenter', 'error'); }
+    } catch (error) { showToast(`The device was not removed. ${error.message}`, 'error'); }
 }
 
 async function wpDiscover() {
@@ -4955,7 +5090,7 @@ async function wpOpenSettings(host) {
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Device Label</div>';
         html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-        html += `<button onclick="wpSaveDeviceLabel('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Label</button>`;
+        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Label</button>`;
 
         (data.network_interfaces || []).forEach((ifc, idx) => {
             html += '<div class="border-t border-slate-800 my-3"></div>';
@@ -4966,19 +5101,19 @@ async function wpOpenSettings(host) {
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static Gateway</label><input id="wpds-net-gw-${idx}" value="${escAttr(ifc['Static Gateway'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Static DNS Servers</label><input id="wpds-net-dns-${idx}" value="${escAttr(ifc['Static DNS Servers'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
             html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Priority</label><input id="wpds-net-prio-${idx}" value="${escAttr(ifc['Priority'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-            html += `<button onclick="wpSaveDeviceNetwork('${escAttr(host)}', ${idx})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
+            html += `<button onclick="wpSaveDeviceNetwork(${jsArg(host)}, ${idx})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Interface ${idx}</button>`;
         });
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Audio</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Monitor Out Audio Source</label><select id="wpds-audio-source" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(audio['Available Monitor Out Audio Sources'], audio['Current Monitor Out Audio Source'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceAudio('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
+        html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Audio</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
         html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceUi('${escAttr(host)}')" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save UI</button>`;
+        html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="mt-2 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save UI</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">Stream Settings (editable)</div>';
@@ -4995,8 +5130,8 @@ async function wpOpenSettings(host) {
         `;
 
         html += '<div class="flex gap-2 mt-4">';
-        html += `<button onclick="wpSaveDeviceSettings('${escAttr(host)}')" class="flex-1 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
-        html += `<button onclick="wpOpenSettings('${escAttr(host)}')" class="text-[11px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
+        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="flex-1 text-[11px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save Settings</button>`;
+        html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="text-[11px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
         html += '</div>';
         html += '<p id="wpds-result" class="text-[10px] text-slate-400 mt-2 whitespace-pre-wrap"></p>';
 
@@ -5154,53 +5289,76 @@ function wpApplyPlatformPreset() {
 
 // --- Profile Selection & Field Locking ---
 let activeProfileName = '';
+let editingProfileName = ''; // Save updates this profile. Empty: Save stores the active stream settings.
 
-function wpOnProfileSelected() {
-    const select = document.getElementById('wp-cfg-profile');
-    const profileName = select?.value || '';
-    const editBtn = document.getElementById('btn-wp-edit-profile');
-    const detachBtn = document.getElementById('btn-wp-detach-profile');
+async function wpFetchProfile(name) {
+    try {
+        const res = await wpFetch('/api/wp/profiles');
+        if (!res.ok) throw new Error();
+        const profile = (await res.json()).find(p => p.name === name);
+        if (profile?.settings) return profile;
+        showToast('Profile not found', 'error');
+    } catch (_) {
+        showToast('Failed to load profile', 'error');
+    }
+    return null;
+}
 
-    if (!profileName) {
-        wpUnlockFormFields();
-        if (editBtn) editBtn.disabled = true;
-        if (detachBtn) detachBtn.disabled = true;
-        activeProfileName = '';
+function setStreamFormStatus(message, tone = 'text-slate-400') {
+    const status = document.getElementById('wp-cfg-status');
+    if (!status) return;
+    status.textContent = message;
+    status.className = `text-[10px] ${tone} mt-2`;
+}
+
+/** Put settings from a profile, an event or the active stream into the form. */
+function wpFillStreamForm(settings) {
+    const setVal = (id, value) => { document.getElementById(id).value = value; };
+    const stream = streamSettingsForEvent(settings);
+    const srt = stream.protocol === 'srt';
+    setVal('wp-cfg-title', settings.title || settings.event_id || '');
+    setVal('wp-cfg-platform', settings.platform || 'Custom');
+    setVal('wp-cfg-quality', settings.quality || 'Streaming Medium');
+    setVal('wp-cfg-video-mode', settings.video_mode || 'Auto');
+    setVal('wp-cfg-protocol', stream.protocol);
+    setVal('wp-cfg-primary-url', srt ? '' : stream.primary_url);
+    setVal('wp-cfg-primary-key', srt ? '' : stream.primary_key);
+    setVal('wp-cfg-backup-url', srt ? '' : stream.backup_url);
+    setVal('wp-cfg-backup-key', srt ? '' : stream.backup_key);
+    setVal('wp-cfg-srt-primary', srt ? stream.primary_url : '');
+    setVal('wp-cfg-srt-passphrase', srt ? stream.primary_key : '');
+    setVal('wp-cfg-srt-backup', srt ? stream.backup_url : '');
+    setVal('wp-cfg-srt-backup-passphrase', srt ? stream.backup_key : '');
+    wpOnProtocolChanged();
+}
+
+/** Show which profile the form holds, and whether Save changes that profile. */
+function wpSetFormProfile(name, editing = false) {
+    activeProfileName = name;
+    editingProfileName = editing ? name : '';
+    document.getElementById('wp-cfg-profile').value = name;
+    document.getElementById('btn-wp-edit-profile').disabled = !name || editing;
+    document.getElementById('btn-wp-detach-profile').disabled = !name;
+    document.getElementById('btn-wp-save-stream').textContent = editing ? 'Save profile' : 'Save';
+    if (name && !editing) wpLockFormFields();
+    else wpUnlockFormFields();
+}
+
+async function wpOnProfileSelected() {
+    const name = document.getElementById('wp-cfg-profile').value;
+    if (!name) {
+        wpSetFormProfile('');
+        setStreamFormStatus('');
         return;
     }
-
-    // Load profile and fill form
-    const url = wpApiUrl(`/api/wp/profiles`);
-    fetch(url).then(r => r.json()).then(profiles => {
-        const profile = profiles.find(p => p.name === profileName);
-        if (!profile || !profile.settings) return;
-        const s = profile.settings;
-        document.getElementById('wp-cfg-title').value = s.title || '';
-        document.getElementById('wp-cfg-platform').value = s.platform || 'Custom';
-        document.getElementById('wp-cfg-quality').value = s.quality || 'Streaming Medium';
-        document.getElementById('wp-cfg-video-mode').value = s.video_mode || 'Auto';
-        document.getElementById('wp-cfg-protocol').value = s.protocol || 'rtmp';
-        wpOnProtocolChanged();
-
-        if (s.protocol === 'srt') {
-            document.getElementById('wp-cfg-srt-primary').value = s.srt_primary || '';
-            document.getElementById('wp-cfg-srt-passphrase').value = s.srt_passphrase || '';
-            document.getElementById('wp-cfg-srt-backup').value = s.srt_backup || '';
-            document.getElementById('wp-cfg-srt-backup-passphrase').value = s.srt_backup_passphrase || '';
-        } else {
-            document.getElementById('wp-cfg-primary-url').value = s.primary_url || '';
-            document.getElementById('wp-cfg-primary-key').value = s.primary_key || '';
-            document.getElementById('wp-cfg-backup-url').value = s.backup_url || '';
-            document.getElementById('wp-cfg-backup-key').value = s.backup_key || '';
-        }
-
-        wpLockFormFields();
-        activeProfileName = profileName;
-        if (editBtn) editBtn.disabled = false;
-        if (detachBtn) detachBtn.disabled = false;
-        const status = document.getElementById('wp-cfg-status');
-        if (status) { status.textContent = `Loaded profile: ${profileName}`; status.className = 'text-[10px] text-brand-400 mt-2'; }
-    }).catch(() => {});
+    const profile = await wpFetchProfile(name);
+    if (!profile) {
+        wpSetFormProfile(activeProfileName, !!editingProfileName);
+        return;
+    }
+    wpFillStreamForm(profile.settings);
+    wpSetFormProfile(name);
+    setStreamFormStatus(`Loaded profile: ${name}`, 'text-brand-400');
 }
 
 function wpLockFormFields() {
@@ -5214,17 +5372,10 @@ function wpUnlockFormFields() {
 }
 
 function wpDetachProfile() {
-    wpUnlockFormFields();
-    activeProfileName = '';
-    const select = document.getElementById('wp-cfg-profile');
-    if (select) select.value = '';
-    const editBtn = document.getElementById('btn-wp-edit-profile');
-    const detachBtn = document.getElementById('btn-wp-detach-profile');
-    if (editBtn) editBtn.disabled = true;
-    if (detachBtn) detachBtn.disabled = true;
-    const status = document.getElementById('wp-cfg-status');
-    if (status) { status.textContent = 'Fields unlocked — editing manually'; status.className = 'text-[10px] text-slate-400 mt-2'; }
+    wpSetFormProfile('');
+    setStreamFormStatus('Fields unlocked. Changes no longer follow the profile.');
 }
+
 function wpOnProtocolChanged() {
     const protocol = document.getElementById('wp-cfg-protocol').value;
     const rtmpFields = document.getElementById('wp-cfg-rtmp-fields');
@@ -5239,46 +5390,19 @@ function wpOnProtocolChanged() {
 }
 
 async function wpLoadActiveToForm() {
-    const url = wpApiUrl(`/api/wp/active`);
     try {
-        const res = await fetch(url);
-        const data = await res.json();
-        document.getElementById('wp-cfg-title').value = data.title || data.event_id || '';
-        document.getElementById('wp-cfg-platform').value = data.platform || 'Custom';
-        document.getElementById('wp-cfg-quality').value = data.quality || 'Streaming Medium';
-        document.getElementById('wp-cfg-video-mode').value = data.video_mode || 'Auto';
-
-        const protocol = data.protocol || 'rtmp';
-        document.getElementById('wp-cfg-protocol').value = protocol;
-        wpOnProtocolChanged();
-
-        if (protocol === 'srt') {
-            document.getElementById('wp-cfg-srt-primary').value = data.srt_primary || '';
-            document.getElementById('wp-cfg-srt-passphrase').value = data.srt_passphrase || '';
-            document.getElementById('wp-cfg-srt-backup').value = data.srt_backup || '';
-            document.getElementById('wp-cfg-srt-backup-passphrase').value = data.srt_backup_passphrase || '';
-        } else {
-            document.getElementById('wp-cfg-primary-url').value = data.primary_url || '';
-            document.getElementById('wp-cfg-primary-key').value = data.primary_key || '';
-            document.getElementById('wp-cfg-backup-url').value = data.backup_url || '';
-            document.getElementById('wp-cfg-backup-key').value = data.backup_key || '';
+        const res = await wpFetch('/api/wp/active');
+        if (!res.ok) throw new Error();
+        const active = await res.json();
+        wpFillStreamForm(active);
+        wpSetFormProfile('');
+        setStreamFormStatus('Loaded active config', 'text-emerald-400');
+        if (active.stream_profile) {
+            document.getElementById('wp-cfg-profile').value = active.stream_profile;
+            await wpOnProfileSelected();
         }
-
-        // Set profile selector if event has a linked profile
-        const profileSelect = document.getElementById('wp-cfg-profile');
-        if (profileSelect && data.stream_profile) {
-            profileSelect.value = data.stream_profile;
-            wpOnProfileSelected();
-        } else {
-            wpUnlockFormFields();
-            if (profileSelect) profileSelect.value = '';
-        }
-
-        const s = document.getElementById('wp-cfg-status');
-        if (s) { s.textContent = 'Loaded active config'; s.className = 'text-[10px] text-emerald-400 mt-2'; }
     } catch (_) {
-        const s = document.getElementById('wp-cfg-status');
-        if (s) { s.textContent = 'Failed to load config'; s.className = 'text-[10px] text-rose-400 mt-2'; }
+        setStreamFormStatus('Failed to load config', 'text-rose-400');
     }
 }
 
@@ -5307,54 +5431,25 @@ function wpCollectStreamConfig() {
 }
 
 async function wpSaveStreamConfig() {
-    const config = wpCollectStreamConfig();
-    const url = wpApiUrl(`/api/wp/active`);
+    const settings = wpCollectStreamConfig();
     try {
-        await fetch(url, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(config),
-        });
-        const s = document.getElementById('wp-cfg-status');
-        if (s) { s.textContent = 'Saved'; s.className = 'text-[10px] text-emerald-400 mt-2'; }
-        showToast('Stream configuration saved', 'success');
-    } catch (_) {
-        const s = document.getElementById('wp-cfg-status');
-        if (s) { s.textContent = 'Save failed'; s.className = 'text-[10px] text-rose-400 mt-2'; }
-    }
-}
-
-function wpCollectStreamSettings() {
-    const protocol = document.getElementById('wp-cfg-protocol').value;
-    const settings = {};
-    const platform = document.getElementById('wp-cfg-platform').value;
-    const quality = document.getElementById('wp-cfg-quality').value;
-    const videoMode = document.getElementById('wp-cfg-video-mode').value;
-
-    if (videoMode) settings['Video Mode'] = videoMode;
-    if (platform) settings['Current Platform'] = platform;
-    if (quality) settings['Current Quality Level'] = quality;
-
-    if (protocol === 'srt') {
-        const srtPrimary = document.getElementById('wp-cfg-srt-primary').value.trim();
-        const srtPassphrase = document.getElementById('wp-cfg-srt-passphrase').value.trim();
-        if (srtPrimary) settings['Current URL'] = srtPrimary;
-        if (srtPassphrase) settings['Password'] = srtPassphrase;
-        settings['Current Server'] = 'Custom';
-        settings['Current Platform'] = 'Custom URL H.264';
-    } else {
-        if (platform === 'Custom' || platform === 'Custom URL H.264') {
-            settings['Current Server'] = 'Custom';
-            const primaryUrl = document.getElementById('wp-cfg-primary-url').value.trim();
-            if (primaryUrl) settings['Current URL'] = primaryUrl;
-        } else {
-            settings['Current Server'] = 'Primary';
+        if (editingProfileName) {
+            const name = editingProfileName;
+            await wpSend('/api/wp/profiles', { name, settings });
+            loadWpProfiles();
+            wpRefreshAllProfileSelects();
+            wpSetFormProfile(name);
+            setStreamFormStatus(`Profile "${name}" updated`, 'text-emerald-400');
+            showToast(`Profile "${name}" updated`, 'success');
+            return;
         }
-        const primaryKey = document.getElementById('wp-cfg-primary-key').value.trim();
-        if (primaryKey) settings['Stream Key'] = primaryKey;
+        await wpSend('/api/wp/active', settings);
+        setStreamFormStatus('Saved', 'text-emerald-400');
+        showToast('Stream configuration saved', 'success');
+    } catch (error) {
+        setStreamFormStatus('Save failed', 'text-rose-400');
+        showToast(`Nothing was saved. ${error.message}`, 'error');
     }
-
-    return settings;
 }
 
 function setTextIfExists(id, text) {
@@ -5387,9 +5482,9 @@ async function loadWpProfiles() {
                             <span class="text-[10px] text-slate-500 ml-2">${escHtml(desc)}</span>
                         </div>
                         <div class="flex gap-1 ml-2 shrink-0">
-                            <button onclick="wpOpenApplyProfilePopup('${escAttr(p.name)}')" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
-                            <button onclick="wpEditProfile('${escAttr(p.name)}')" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
-                            <button onclick="wpDeleteProfile('${escAttr(p.name)}')" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
+                            <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="text-[10px] bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
+                            <button onclick="wpEditProfile(${jsArg(p.name)})" class="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-white transition cursor-pointer">Edit</button>
+                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="text-[10px] bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Del</button>
                         </div>
                     `;
                     container.appendChild(row);
@@ -5413,93 +5508,27 @@ async function loadWpProfiles() {
     } catch (_) {}
 }
 
-async function wpSaveAsProfile(updateName) {
-    const name = updateName || prompt('Profile name:');
+async function wpSaveAsProfile() {
+    const name = (prompt('Profile name:') || '').trim();
     if (!name) return;
-    const config = wpCollectStreamConfig();
-    const url = wpApiUrl(`/api/wp/profiles`);
     try {
-        await fetch(url, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({name, settings: config}),
-        });
+        await wpSend('/api/wp/profiles', { name, settings: wpCollectStreamConfig() });
         loadWpProfiles();
         wpRefreshAllProfileSelects();
-        showToast(`Profile "${name}" ${updateName ? 'updated' : 'saved'}`, 'success');
-    } catch (_) { showToast('Failed to save profile', 'error'); }
+        showToast(`Profile "${name}" saved`, 'success');
+    } catch (error) { showToast(`The profile was not saved. ${error.message}`, 'error'); }
 }
 
-function wpEditProfile(name) {
-    const url = wpApiUrl(`/api/wp/profiles`);
-    fetch(url).then(r => r.json()).then(profiles => {
-        const profile = profiles.find(p => p.name === name);
-        if (!profile || !profile.settings) { showToast('Profile not found', 'error'); return; }
-        const s = profile.settings;
-        document.getElementById('wp-cfg-title').value = s.title || '';
-        document.getElementById('wp-cfg-platform').value = s.platform || 'Custom';
-        document.getElementById('wp-cfg-quality').value = s.quality || 'Streaming Medium';
-        document.getElementById('wp-cfg-video-mode').value = s.video_mode || 'Auto';
-        document.getElementById('wp-cfg-protocol').value = s.protocol || 'rtmp';
-        wpOnProtocolChanged();
-        if (s.protocol === 'srt') {
-            document.getElementById('wp-cfg-srt-primary').value = s.srt_primary || '';
-            document.getElementById('wp-cfg-srt-passphrase').value = s.srt_passphrase || '';
-            document.getElementById('wp-cfg-srt-backup').value = s.srt_backup || '';
-            document.getElementById('wp-cfg-srt-backup-passphrase').value = s.srt_backup_passphrase || '';
-        } else {
-            document.getElementById('wp-cfg-primary-url').value = s.primary_url || '';
-            document.getElementById('wp-cfg-primary-key').value = s.primary_key || '';
-            document.getElementById('wp-cfg-backup-url').value = s.backup_url || '';
-            document.getElementById('wp-cfg-backup-key').value = s.backup_key || '';
-        }
-        wpUnlockFormFields();
-        activeProfileName = name;
-        const select = document.getElementById('wp-cfg-profile');
-        if (select) select.value = name;
-        const editBtn = document.getElementById('btn-wp-edit-profile');
-        const detachBtn = document.getElementById('btn-wp-detach-profile');
-        if (editBtn) editBtn.disabled = false;
-        if (detachBtn) detachBtn.disabled = false;
-        const status = document.getElementById('wp-cfg-status');
-        if (status) { status.textContent = `Editing: ${name} — modify and click Save to update`; status.className = 'text-[10px] text-amber-400 mt-2'; }
-    }).catch(() => showToast('Failed to load profile', 'error'));
+async function wpEditProfile(name) {
+    const profile = await wpFetchProfile(name);
+    if (!profile) return;
+    wpFillStreamForm(profile.settings);
+    wpSetFormProfile(name, true);
+    setStreamFormStatus(`Editing profile "${name}". Save profile stores your changes.`, 'text-amber-400');
 }
 
 function wpEditCurrentProfile() {
     if (activeProfileName) wpEditProfile(activeProfileName);
-}
-
-// Form-fill a saved profile into the editable stream config (used when an
-// event's stream_profile is selected — not a device push).
-async function wpApplyProfile(name) {
-    const url = wpApiUrl(`/api/wp/profiles`);
-    try {
-        const res = await fetch(url);
-        const profiles = await res.json();
-        const profile = profiles.find(p => p.name === name);
-        if (!profile || !profile.settings) { showToast('Profile not found', 'error'); return; }
-        const s = profile.settings;
-        document.getElementById('wp-cfg-title').value = s.title || '';
-        document.getElementById('wp-cfg-platform').value = s.platform || 'Custom';
-        document.getElementById('wp-cfg-quality').value = s.quality || 'Streaming Medium';
-        document.getElementById('wp-cfg-video-mode').value = s.video_mode || 'Auto';
-        document.getElementById('wp-cfg-protocol').value = s.protocol || 'rtmp';
-        wpOnProtocolChanged();
-
-        if (s.protocol === 'srt') {
-            document.getElementById('wp-cfg-srt-primary').value = s.srt_primary || '';
-            document.getElementById('wp-cfg-srt-passphrase').value = s.srt_passphrase || '';
-            document.getElementById('wp-cfg-srt-backup').value = s.srt_backup || '';
-            document.getElementById('wp-cfg-srt-backup-passphrase').value = s.srt_backup_passphrase || '';
-        } else {
-            document.getElementById('wp-cfg-primary-url').value = s.primary_url || '';
-            document.getElementById('wp-cfg-primary-key').value = s.primary_key || '';
-            document.getElementById('wp-cfg-backup-url').value = s.backup_url || '';
-            document.getElementById('wp-cfg-backup-key').value = s.backup_key || '';
-        }
-        showToast(`Profile "${name}" loaded into form`, 'success');
-    } catch (_) { showToast('Failed to load profile', 'error'); }
 }
 
 // --- Apply Profile to a Chosen Target (popup) ---
@@ -5557,27 +5586,14 @@ async function wpApplyProfileWithTarget() {
 
     if (scope !== 'device' && !confirm(`Apply profile "${wpApProfileName}" to all matching devices?`)) return;
 
-    const url = wpApiUrl(`/api/wp/profiles/apply`);
-    const resultEl = document.getElementById('wp-ap-result');
     try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ profile: wpApProfileName, target }),
-        });
-        const data = await res.json();
-        if (!res.ok) { showToast(data.detail || 'Apply failed', 'error'); if (resultEl) resultEl.textContent = data.detail || 'Apply failed'; return; }
+        const data = await wpSend('/api/wp/profiles/apply', { profile: wpApProfileName, target });
         const results = data.results || [];
-        const lines = results.map(r => `${r.name || r.host}: ${r.status}${r.reason ? ' (' + r.reason + ')' : ''}`);
-        if (resultEl) resultEl.textContent = lines.join('\n');
-        const queued = results.filter(r => r.status === 'queued').length;
-        let msg = `Applied "${wpApProfileName}" to ${data.targets} target(s)`;
-        if (queued > 0) msg += ` (${queued} queued: live — applies after stream ends)`;
-        showToast(msg, queued > 0 ? 'warning' : 'success');
-        setTimeout(wpCloseApModal, queued > 0 ? 1500 : 600);
-    } catch (e) {
-        showToast('Apply request failed', 'error');
-        if (resultEl) resultEl.textContent = 'Apply request failed';
+        setTextIfExists('wp-ap-result', wpReportResults(`Profile "${wpApProfileName}" sent`, results));
+        if (results.length > 0 && results.every(result => result.status === 'applied')) setTimeout(wpCloseApModal, 600);
+    } catch (error) {
+        setTextIfExists('wp-ap-result', error.message);
+        showToast(error.message, 'error');
     }
 }
 
@@ -5590,13 +5606,13 @@ function wpCloseApModal() {
 
 async function wpDeleteProfile(name) {
     if (!confirm(`Delete profile "${name}"?`)) return;
-    const url = wpApiUrl(`/api/wp/profiles/${encodeURIComponent(name)}`);
     try {
-        await fetch(url, {method: 'DELETE'});
+        await wpSend(`/api/wp/profiles/${encodeURIComponent(name)}`, undefined, 'DELETE');
+        if (activeProfileName === name) wpDetachProfile();
         loadWpProfiles();
         wpRefreshAllProfileSelects();
         showToast(`Profile "${name}" deleted`, 'success');
-    } catch (_) { showToast('Failed to delete profile', 'error'); }
+    } catch (error) { showToast(`The profile was not deleted. ${error.message}`, 'error'); }
 }
 
 // --- WP Key Plugins ---
@@ -5641,63 +5657,45 @@ function wpLoadApplyProfileSelect() {
     }).catch(() => {});
 }
 
-function wpApplyConfigToAllEvents() {
-    const config = wpCollectStreamConfig();
-    if (!confirm(`Apply current stream settings to ALL ${scheduleDataCache.length} events?`)) return;
-
-    mergeVisibleRowsIntoCache();
-        scheduleDataCache.forEach(item => {
-            item.protocol = config.protocol || 'rtmp';
-            item.quality = config.quality || '';
-            item.video_mode = config.video_mode || '';
-        if (config.protocol === 'srt') {
-            item.primary_url = config.srt_primary || '';
-            item.primary_key = config.srt_passphrase || '';
-            item.backup_url = config.srt_backup || '';
-            item.backup_key = config.srt_backup_passphrase || '';
-        } else {
-            item.primary_url = config.primary_url || '';
-            item.primary_key = config.primary_key || '';
-            item.backup_url = config.backup_url || '';
-            item.backup_key = config.backup_key || '';
-        }
-    });
-    wpSaveSchedule();
-    showToast(`Applied settings to ${scheduleDataCache.length} events`, 'success');
+/** Turn stream settings into the fields that a schedule event stores. */
+function streamSettingsForEvent(settings) {
+    const srt = settings.protocol === 'srt';
+    const pick = (srtKey, key) => (srt && settings[srtKey]) || settings[key] || '';
+    return {
+        protocol: settings.protocol || 'rtmp',
+        platform: settings.platform || '',
+        quality: settings.quality || '',
+        video_mode: settings.video_mode || '',
+        primary_url: pick('srt_primary', 'primary_url'),
+        primary_key: pick('srt_passphrase', 'primary_key'),
+        backup_url: pick('srt_backup', 'backup_url'),
+        backup_key: pick('srt_backup_passphrase', 'backup_key'),
+    };
 }
 
-function wpApplyProfileToAllEvents() {
-    const select = document.getElementById('wp-apply-profile-select');
-    const name = select?.value;
-    if (!name) { showToast('Select a profile first', 'warning'); return; }
+async function applyStreamToAllEvents(settings, profileName) {
+    mergeVisibleRowsIntoCache();
+    const fields = { ...streamSettingsForEvent(settings), stream_profile: profileName };
+    scheduleDataCache = scheduleDataCache.map(item => ({ ...item, ...fields }));
+    scheduleHasUnsavedChanges = true;
+    renderActiveScheduleMatrix();
+    if (await saveScheduleNow()) {
+        const what = profileName ? `Profile "${profileName}"` : 'The stream settings';
+        showToast(`${what} now applies to ${scheduleDataCache.length} events.`, 'success');
+    }
+}
 
-    const url = wpApiUrl(`/api/wp/profiles`);
-    fetch(url).then(r => r.json()).then(profiles => {
-        const profile = profiles.find(p => p.name === name);
-        if (!profile || !profile.settings) { showToast('Profile not found', 'error'); return; }
-        if (!confirm(`Apply profile "${name}" to ALL ${scheduleDataCache.length} events?`)) return;
-        mergeVisibleRowsIntoCache();
-        const s = profile.settings;
-        scheduleDataCache.forEach(item => {
-            item.protocol = s.protocol || 'rtmp';
-            item.quality = s.quality || '';
-            item.video_mode = s.video_mode || '';
-            if (s.protocol === 'srt') {
-                item.primary_url = s.srt_primary || s.primary_url || '';
-                item.primary_key = s.srt_passphrase || s.primary_key || '';
-                item.backup_url = s.srt_backup || s.backup_url || '';
-                item.backup_key = s.srt_backup_passphrase || s.backup_key || '';
-            } else {
-                item.primary_url = s.primary_url || '';
-                item.primary_key = s.primary_key || '';
-                item.backup_url = s.backup_url || '';
-                item.backup_key = s.backup_key || '';
-            }
-            item.stream_profile = name;
-        });
-        wpSaveSchedule();
-        showToast(`Applied profile "${name}" to ${scheduleDataCache.length} events`, 'success');
-    }).catch(() => showToast('Failed to load profiles', 'error'));
+async function wpApplyConfigToAllEvents() {
+    if (!confirm(`Apply current stream settings to ALL ${scheduleDataCache.length} events?`)) return;
+    await applyStreamToAllEvents(wpCollectStreamConfig(), '');
+}
+
+async function wpApplyProfileToAllEvents() {
+    const name = document.getElementById('wp-apply-profile-select')?.value;
+    if (!name) { showToast('Select a profile first', 'warning'); return; }
+    const profile = await wpFetchProfile(name);
+    if (!profile || !confirm(`Apply profile "${name}" to ALL ${scheduleDataCache.length} events?`)) return;
+    await applyStreamToAllEvents(profile.settings, name);
 }
 
 // --- Schedule Row Stream Fields Toggle ---
@@ -5753,10 +5751,15 @@ function wpOnRowProfileChanged(selectEl) {
         setVal('.sch-protocol', s.protocol || 'rtmp');
         setVal('.sch-quality', s.quality || '');
         setVal('.sch-video-mode', s.video_mode || '');
-        setVal('.sch-primary-url', s.primary_url || '');
-        setVal('.sch-primary-key', s.primary_key || '');
-        setVal('.sch-backup-url', s.backup_url || '');
-        setVal('.sch-backup-key', s.backup_key || '');
+        const stream = streamSettingsForEvent(s);
+        setVal('.sch-primary-url', stream.primary_url);
+        setVal('.sch-primary-key', stream.primary_key);
+        setVal('.sch-backup-url', stream.backup_url);
+        setVal('.sch-backup-key', stream.backup_key);
+        setVal('.sch-srt-primary', stream.primary_url);
+        setVal('.sch-srt-passphrase', stream.primary_key);
+        setVal('.sch-srt-backup', stream.backup_url);
+        setVal('.sch-srt-backup-passphrase', stream.backup_key);
 
         // Toggle field visibility based on protocol
         const protocolSelect = row.querySelector('.sch-protocol');
@@ -5770,7 +5773,9 @@ function wpOnRowProfileChanged(selectEl) {
                 f.classList.add('opacity-60');
             });
         }
-    }).catch(() => {});
+        mergeVisibleRowsIntoCache();
+        requestScheduleSaveDebounced();
+    }).catch(() => showToast('The profile could not be loaded. Choose it again.', 'error'));
 }
 
 // --- Bulk Stream Assignment ---
@@ -5851,21 +5856,12 @@ async function wpPushToTarget() {
     // Safety confirmation for broad targets (backend queues live devices).
     if (scope !== 'device' && !confirm('Apply settings to all matching devices?')) return;
 
-    const url = wpApiUrl(`/api/wp/profiles/apply`);
     try {
-        const res = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-        const data = await res.json();
-        if (!res.ok) { showToast(data.detail || 'Apply failed', 'error'); return; }
-        const results = data.results || [];
-        const lines = results.map(r => `${r.name || r.host}: ${r.status}${r.reason ? ' (' + r.reason + ')' : ''}`);
-        const resultEl = document.getElementById('wp-push-result');
-        if (resultEl) resultEl.textContent = lines.join('\n');
-        const queued = results.filter(r => r.status === 'queued').length;
-        let msg = `Applied to ${data.targets} target(s)`;
-        if (queued > 0) msg += ` (${queued} queued: live — applies after stream ends)`;
-        showToast(msg, queued > 0 ? 'warning' : 'success');
-    } catch (e) {
-        showToast('Apply request failed', 'error');
+        const data = await wpSend('/api/wp/profiles/apply', payload);
+        setTextIfExists('wp-push-result', wpReportResults('Settings sent', data.results));
+    } catch (error) {
+        setTextIfExists('wp-push-result', error.message);
+        showToast(error.message, 'error');
     }
 }
 
@@ -5883,26 +5879,24 @@ async function wpPushEventToDevices(buttonEl) {
     if (!row) return;
     const id = (row.querySelector('.sch-id')?.value || '').trim();
     if (!id) { showToast('Event has no id to push', 'warning'); return; }
-    const url = wpApiUrl(`/api/wp/schedule/${encodeURIComponent(id)}/apply`);
+    if (scheduleSaveDebounceTimer || scheduleHasUnsavedChanges) {
+        if (!(await saveScheduleNow())) return;
+    }
     try {
-        const res = await fetch(url, { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) { showToast(data.detail || 'Push failed', 'error'); return; }
-        const results = data.results || [];
-        const queued = results.filter(r => r.status === 'queued').length;
-        let msg = `Pushed event to ${data.targets} device(s) on its stage`;
-        if (queued > 0) msg += ` (${queued} queued: live)`;
-        showToast(msg, queued > 0 ? 'warning' : 'success');
-    } catch (e) {
-        showToast('Push request failed', 'error');
+        const data = await wpSend(`/api/wp/schedule/${encodeURIComponent(id)}/apply`);
+        wpReportResults('Event sent', data.results);
+    } catch (error) {
+        showToast(error.message, 'error');
     }
 }
 
 async function wpSaveAutoApplyEvent(checked) {
-    const url = wpApiUrl(`/api/wp/config`);
     try {
-        await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ wp_auto_apply_event: checked }) });
-    } catch (_) {}
+        await wpSend('/api/wp/config', { wp_auto_apply_event: checked });
+    } catch (error) {
+        document.getElementById('wp-auto-apply-event').checked = !checked;
+        showToast(`The setting was not saved. ${error.message}`, 'error');
+    }
 }
 
 async function wpLoadAutoApplyEvent() {
@@ -5939,12 +5933,7 @@ async function wpFetchKeys() {
             return;
         }
         const { broadcast, ...settings } = data;
-        const saveUrl = wpApiUrl(`/api/wp/active`);
-        await fetch(saveUrl, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(settings),
-        });
+        await wpSend('/api/wp/active', settings);
         wpLoadActiveToForm();
         if (status) status.textContent = `Keys loaded for ${wpDescribeBroadcast(broadcast) || `"${data.primary_url || 'custom'}"`}`;
         showToast('Stream keys fetched and applied', 'success');
@@ -6116,10 +6105,7 @@ function wpUpdateStagedEventHud() {
 }
 
 function wpClearActiveEvent() {
-    globallyActiveEventId = 'default';
-    wpUpdateStagedEventHud();
-    const url = hdApiUrl(`/api/schedule/active`);
-    fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: ''})});
+    return clearActiveEventContext();
 }
 
 // --- WP Schedule (uses shared scheduleDataCache) ---
@@ -6255,19 +6241,10 @@ function wpStageEvent(idx) {
         stream_profile: merged.stream_profile || '',
     };
 
-    if (merged.stream_profile) {
-        wpApplyProfile(merged.stream_profile);
-    }
-
-    const url = wpApiUrl(`/api/wp/active`);
-    fetch(url, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(config),
-    }).then(() => {
+    wpSend('/api/wp/active', config).then(() => {
         wpLoadActiveToForm();
         showToast(`Staged: ${merged.planned_title || merged.id || 'event'}`, 'success');
-    }).catch(() => showToast('Failed to stage event', 'error'));
+    }).catch(error => showToast(`The event was not loaded. ${error.message}`, 'error'));
 }
 
 function wpAddEvent() {
@@ -6301,13 +6278,26 @@ async function wpSaveSchedule() {
 }
 
 // --- YouTube Config ---
+let youtubeSavedClientId = ''; // Set once a client secret is stored for it.
+
+function youtubeSecretHint() {
+    const clientId = document.getElementById('yt-client-id').value.trim();
+    const saved = !!youtubeSavedClientId && clientId === youtubeSavedClientId;
+    document.getElementById('yt-client-secret').placeholder = saved
+        ? 'Client Secret (saved, leave empty to keep it)'
+        : 'Client Secret';
+    return saved;
+}
+
 async function loadYoutubeConfig() {
     const url = wpApiUrl(`/api/wp/plugins/keys/youtube/config`);
     try {
         const res = await fetch(url);
         const data = await res.json();
         document.getElementById('yt-client-id').value = data.client_id || '';
-        document.getElementById('yt-client-secret').value = data.client_secret === '***' ? '' : (data.client_secret || '');
+        document.getElementById('yt-client-secret').value = '';
+        youtubeSavedClientId = data.configured ? data.client_id : '';
+        youtubeSecretHint();
         const status = document.getElementById('yt-config-status');
         if (data.configured) {
             status.textContent = 'Credentials configured — ready to sign in';
@@ -6324,41 +6314,29 @@ async function saveYoutubeConfig() {
     const clientSecret = document.getElementById('yt-client-secret').value.trim();
     const status = document.getElementById('yt-config-status');
 
-    if (!clientId || !clientSecret) {
+    if (!clientId || (!clientSecret && !youtubeSecretHint())) {
         showToast('Client ID and Client Secret are required', 'warning');
-        return;
+        return false;
     }
 
-    const url = wpApiUrl(`/api/wp/plugins/keys/youtube/config`);
     try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({client_id: clientId, client_secret: clientSecret}),
-        });
-        const data = await res.json();
-        if (data.configured) {
-            status.textContent = 'Credentials saved — ready to sign in';
-            status.className = 'text-[10px] text-emerald-400';
-            showToast('YouTube credentials saved', 'success');
-        }
-    } catch (_) {
-        showToast('Failed to save YouTube credentials', 'error');
+        await wpSend('/api/wp/plugins/keys/youtube/config', { client_id: clientId, client_secret: clientSecret });
+    } catch (error) {
+        showToast(`The YouTube credentials were not saved. ${error.message}`, 'error');
+        return false;
     }
+    youtubeSavedClientId = clientId;
+    document.getElementById('yt-client-secret').value = '';
+    youtubeSecretHint();
+    status.textContent = 'Credentials saved — ready to sign in';
+    status.className = 'text-[10px] text-emerald-400';
+    showToast('YouTube credentials saved', 'success');
+    return true;
 }
 
 async function youtubeSignIn() {
-    const clientId = document.getElementById('yt-client-id').value.trim();
-    const clientSecret = document.getElementById('yt-client-secret').value.trim();
     const status = document.getElementById('yt-config-status');
-
-    if (!clientId || !clientSecret) {
-        showToast('Save Client ID and Secret first', 'warning');
-        return;
-    }
-
-    // Save credentials first
-    await saveYoutubeConfig();
+    if (!(await saveYoutubeConfig())) return;
 
     const url = wpApiUrl(`/api/wp/plugins/keys/youtube/authorize`);
     try {
@@ -6460,7 +6438,7 @@ function showYoutubeSetupGuide() {
     // Set the redirect URI dynamically
     const redirectEl = document.getElementById('yt-redirect-uri');
     if (redirectEl) {
-        const base = WP_API_BASE || '';
+        const base = WP_API_BASE || window.location.origin;
         redirectEl.textContent = `${base}/api/wp/plugins/keys/youtube/callback`;
     }
 }
@@ -6515,11 +6493,7 @@ async function _detectServices() {
     // If the other service was detected, preload its data
     if (IS_HD && servicesAvailable.webpresenter) {
         loadWpPresenters();
-    } else if (IS_WP && servicesAvailable.hyperdeck) {
-        // HD data loads on demand when tab is clicked
     }
 }
 
-(function _init() {
-    setTimeout(_detectServices, 200);
-})();
+_startPage();

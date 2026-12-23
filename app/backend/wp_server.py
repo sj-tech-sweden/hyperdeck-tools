@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.backend import auth
@@ -26,7 +26,12 @@ from app.backend.config_store import ConfigUnreadableError, read_config, update_
 from app.backend.discovery import discover_web_presenters
 from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
-from app.backend.utils import atomic_json_write, restrict_data_file_permissions, setup_logging
+from app.backend.utils import (
+    atomic_json_write,
+    restrict_data_file_permissions,
+    service_info_script,
+    setup_logging,
+)
 from app.backend.wp_audit import log_wp_apply, redact_existing_log
 from app.backend.wp_control import (
     WP_PORT,
@@ -184,8 +189,8 @@ async def save_presenter(payload: dict[str, Any]):
     name = str(payload.get("name", "")).strip()
     host = str(payload.get("host", "")).strip()
     port = int(payload.get("port", WP_PORT))
-    role = str(payload.get("role", "")).strip()
-    stage = str(payload.get("stage", "")).strip()
+    # The name before a rename. Empty for a new device, absent for callers that only add or update.
+    previous_name = payload.get("previous_name")
 
     if not name:
         raise HTTPException(status_code=400, detail="name is required.")
@@ -193,12 +198,24 @@ async def save_presenter(payload: dict[str, Any]):
         raise HTTPException(status_code=400, detail="host (IP) is required.")
 
     def _save(config: dict[str, Any]) -> None:
+        presenters = config["webpresenters"]
+        if previous_name is not None and name != previous_name:
+            if name in presenters:
+                raise HTTPException(status_code=409, detail=f"There is already a Web Presenter named {name}.")
+            for key in ("webpresenters", "wp_presenter_roles", "wp_stages"):
+                config[key] = {name if k == previous_name else k: v for k, v in config[key].items()}
+            presenters = config["webpresenters"]
+
         custom_port = port and port != WP_PORT
-        config["webpresenters"][name] = {"ip": host, "port": port} if custom_port else host
-        if role:
-            config["wp_presenter_roles"][name] = role
-        if stage:
-            config["wp_stages"][name] = stage
+        presenters[name] = {"ip": host, "port": port} if custom_port else host
+        for key, field in (("wp_presenter_roles", "role"), ("wp_stages", "stage")):
+            if field not in payload:
+                continue
+            value = str(payload[field] or "").strip()
+            if value:
+                config[key][name] = value
+            else:
+                config[key].pop(name, None)
 
     update_config(CONFIG_FILE, _save, _normalize_config)
     return {"status": "ok", "name": name}
@@ -767,8 +784,12 @@ async def get_youtube_config():
 @app.post("/api/wp/plugins/keys/youtube/config")
 async def save_youtube_config(payload: dict[str, Any]):
     existing = _load_youtube_config()
+    client_id = str(payload.get("client_id") or "")
+    if client_id and client_id != existing.get("client_id"):
+        # The saved secret and sign-in belong to the previous client.
+        existing = {}
     config = {
-        "client_id": str(payload.get("client_id") or existing.get("client_id", "")),
+        "client_id": client_id or existing.get("client_id", ""),
         "client_secret": str(payload.get("client_secret") or existing.get("client_secret", "")),
         "refresh_token": str(payload.get("refresh_token") or existing.get("refresh_token", "")),
     }
@@ -976,6 +997,12 @@ async def fetch_stream_keys(plugin_name: str):
 
 
 # --- Static Frontend ---
+
+@app.get("/service.js")
+async def service_script() -> Response:
+    script = service_info_script("webpresenter")
+    return Response(script, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
 
 FRONTEND_DIR = program_path("frontend")
 if os.path.isdir(FRONTEND_DIR):

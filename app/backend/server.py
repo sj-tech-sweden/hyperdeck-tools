@@ -15,17 +15,18 @@ from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.backend import auth
 from app.backend.auth import AccessMiddleware
 from app.backend.auth import router as auth_router
-from app.backend.config_store import ConfigUnreadableError, read_config, update_config
+from app.backend.config_store import ConfigUnreadableError, read_config, split_host_port, update_config
+from app.backend.hyperdeck_control import HYPERDECK_PORT
 from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import atomic_json_write as _atomic_json_write
-from app.backend.utils import restrict_data_file_permissions, setup_logging
+from app.backend.utils import restrict_data_file_permissions, service_info_script, setup_logging
 
 logger = logging.getLogger(__name__)
 setup_logging("hyperdeck")
@@ -537,7 +538,7 @@ async def run_deck_option_probes(host: str) -> list[dict[str, Any]]:
             })
     return results
 
-async def is_hyperdeck_online(host: str, port: int = 9993, timeout: float = 0.35) -> bool:
+async def is_hyperdeck_online(host: str, port: int = HYPERDECK_PORT, timeout: float = 0.35) -> bool:
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(str(host), port), timeout=timeout)
         writer.close()
@@ -561,8 +562,16 @@ async def set_active_metadata_context(event: dict):
         "planned_title": title,
         "notes": event.get("notes", "").strip()
     }
+    config = _load_config()
+    automatic = bool(config["schedule_auto_mode"])
+    if automatic and context["id"] != "default":
+        schedule = load_schedule()
+        due = _matched_events({
+            name: build_deck_schedule_resolution(config, str(name), schedule) for name in config["hyperdecks"]
+        })
+        context["chosen_over"] = sorted({str(item["id"]).strip() for item in due} | {event_id})
     save_active_event(context)
-    return {"status": "success", "active_context": context}
+    return {"status": "success", "active_context": context, "automatic": automatic}
 
 
 # --- Schedule Database Operations ---
@@ -940,26 +949,31 @@ def build_deck_schedule_resolution(
         "auto_selected": matched_payload is not None,
     }
 
+def _matched_events(per_deck_resolutions: dict[str, Any]) -> list[dict[str, Any]]:
+    """Events that a deck matches right now, nearest first."""
+    matched = [resolution["matched_event"] for resolution in per_deck_resolutions.values()]
+    usable = [
+        item for item in matched
+        if item and str(item.get("id", "")).strip() and str(item.get("planned_title", "")).strip()
+    ]
+    return sorted(usable, key=lambda item: item.get("minutes_diff", 10**9))
+
+
 def maybe_update_active_context_from_auto_mode(config: dict[str, Any], per_deck_resolutions: dict[str, Any]) -> None:
     if not config.get("schedule_auto_mode", True):
         return
 
-    candidates: list[dict[str, Any]] = []
-    for resolution in per_deck_resolutions.values():
-        matched = resolution.get("matched_event")
-        if matched:
-            candidates.append(matched)
-
+    candidates = _matched_events(per_deck_resolutions)
+    current = load_active_event()
+    # An event chosen by hand stays until one is due that was not due at the time.
+    held_over = current.get("chosen_over")
+    if isinstance(held_over, list):
+        candidates = [item for item in candidates if str(item["id"]).strip() not in held_over]
     if not candidates:
         return
 
-    chosen = min(candidates, key=lambda item: item.get("minutes_diff", 10**9))
-    current = load_active_event()
-    chosen_id = str(chosen.get("id", "")).strip()
-    chosen_title = str(chosen.get("planned_title", "")).strip()
-    if not chosen_id or not chosen_title:
-        return
-
+    chosen_id = str(candidates[0]["id"]).strip()
+    chosen_title = str(candidates[0]["planned_title"]).strip()
     if current.get("id") == chosen_id and current.get("planned_title") == chosen_title:
         return
 
@@ -968,6 +982,7 @@ def maybe_update_active_context_from_auto_mode(config: dict[str, Any], per_deck_
         "planned_title": chosen_title,
         "notes": "auto-selected",
     })
+
 
 @app.get("/api/schedule")
 async def get_schedule():
@@ -1050,7 +1065,10 @@ async def upload_plugin_source_file(plugin_name: str, file: UploadFile = File(..
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not store uploaded file: {exc}")
 
-    return await run_plugin(plugin_name, {"file_path": target_path})
+    result = await run_plugin(plugin_name, {"file_path": target_path})
+    if result["status"] != "success":
+        result["message"] = f"No events were found in {filename}. The schedule was not changed."
+    return result
 
 
 # --- Storage Plugin System ---
@@ -1198,7 +1216,12 @@ async def get_config():
 
 @app.post("/api/config")
 async def save_config(config: dict):
+    from app.backend.core_daemon import filename_template_error
     from app.backend.storage_plugin_manager import restore_saved_secrets
+
+    error = filename_template_error(str(config.get("filename_template") or ""))
+    if error:
+        raise HTTPException(status_code=400, detail=error)
 
     def _merge(current: dict[str, Any]) -> None:
         payload = dict(config or {})
@@ -1348,25 +1371,20 @@ async def get_deck_states():
             }
         return enriched
 
-    hosts_to_check = [str(host) for host in hyperdecks.values()]
-    online_checks = []
-    if hosts_to_check:
-        online_checks = await asyncio.gather(
-            *(is_hyperdeck_online(host) for host in hosts_to_check)
-        )
-    online_by_host = {host: online for host, online in zip(hosts_to_check, online_checks)}
+    endpoints = {name: split_host_port(value, HYPERDECK_PORT) for name, value in hyperdecks.items()}
+    online_checks = await asyncio.gather(*(is_hyperdeck_online(host, port) for host, port in endpoints.values()))
+    online_by_host = {host: online for (host, _port), online in zip(endpoints.values(), online_checks)}
 
     fallback_state = {}
-    for deck_name, host in hyperdecks.items():
+    for deck_name, (host_str, _port) in endpoints.items():
         resolution = per_deck_resolutions.get(str(deck_name), {
             "deck_stage": resolve_deck_stage(config, str(deck_name)),
             "next_event": None,
             "matched_event": None,
             "auto_selected": False,
         })
-        host_str = str(host)
         is_online = bool(online_by_host.get(host_str, False))
-        fallback_state[str(host)] = {
+        fallback_state[host_str] = {
             "name": str(deck_name),
             "status": "Online" if is_online else "Configured",
             "transport_status": "Online" if is_online else "Configured",
@@ -1394,19 +1412,7 @@ async def _load_all_deck_hosts() -> dict[str, str]:
     """Return the name→host mapping from the persisted config."""
     config = _load_config()
     hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
-    return {str(name).strip(): str(host).strip() for name, host in hyperdecks.items()}
-
-
-async def _get_deck_port(host: str) -> int:
-    """Return the TCP port for a specific host from config, defaulting to 9993."""
-    from app.backend.hyperdeck_control import HYPERDECK_PORT, parse_deck_host_port
-    config = _load_config()
-    hyperdecks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
-    for deck_value in hyperdecks.values():
-        parsed_host, parsed_port = parse_deck_host_port(deck_value)
-        if parsed_host == host:
-            return parsed_port
-    return HYPERDECK_PORT
+    return {str(name).strip(): split_host_port(value, HYPERDECK_PORT)[0] for name, value in hyperdecks.items()}
 
 
 async def _validate_deck_host(host: str) -> None:
@@ -1433,8 +1439,7 @@ async def _send_command_to_deck(deck_id: str, host: str, command: str) -> dict:
         if command == "record":
             metadata_results = await apply_scoped_slate_metadata_for_record(deck_id, host)
 
-        port = await _get_deck_port(host)
-        response = await send_hyperdeck_command(host, command, port=port)
+        response = await send_hyperdeck_command(host, command)
         parsed = parse_hyperdeck_response(response)
         success = is_hyperdeck_success_code(parsed.get("_code"))
         if success:
@@ -1615,7 +1620,13 @@ async def list_deck_recordings(host: str, slot_id: str = "1"):
     from app.backend.transfer_log import get_transfer_status_map
 
     target_slot = str(slot_id or "1").strip() or "1"
-    recordings = await list_recordings_from_deck(host, target_slot)
+    try:
+        recordings = await list_recordings_from_deck(host, target_slot)
+    except Exception as exc:
+        logger.warning("Could not list recordings on %s: %s", host, exc)
+        raise HTTPException(
+            status_code=502, detail="The deck cannot be reached. Check that it is on and connected."
+        ) from exc
     status_map = get_transfer_status_map(host, target_slot)
 
     enriched = []
@@ -1650,8 +1661,10 @@ async def list_deck_clips(host: str, slot_id: str = "1"):
     except Exception:
         pass
 
+    deck_answered = False
     try:
         response = await send_hyperdeck_command(host, "clips get")
+        deck_answered = True
         parsed = parse_hyperdeck_response(response)
         if is_hyperdeck_success_code(parsed.get("_code")):
             clips = _parse_clips_get_response(response)
@@ -1660,7 +1673,14 @@ async def list_deck_clips(host: str, slot_id: str = "1"):
 
     if not clips:
         source = "ftp_fallback"
-        recordings = await list_recordings_from_deck(host, target_slot)
+        try:
+            recordings = await list_recordings_from_deck(host, target_slot)
+        except Exception as exc:
+            if not deck_answered:
+                raise HTTPException(
+                    status_code=502, detail="The deck cannot be reached. Check that it is on and connected."
+                ) from exc
+            recordings = []
         clips = [
             {
                 "id": str(idx + 1),
@@ -1796,6 +1816,8 @@ async def preview_deck_recording_transfer(host: str, payload: dict[str, Any]):
         raise HTTPException(status_code=400, detail="remote_filename is required.")
     if any(part in remote_filename for part in ("/", "\\", "..")):
         raise HTTPException(status_code=400, detail="remote_filename must be a plain filename.")
+    if any(part in local_filename_raw for part in ("/", "\\", "..")):
+        raise HTTPException(status_code=400, detail="local_filename must be a plain filename.")
 
     config = _load_config()
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
@@ -2406,6 +2428,12 @@ async def browse_host_folders(path: str = ""):
 
 # --- Frontend Static Asset Delivery ---
 # (Make sure this is placed AFTER all your @app.get("/api/...") routes)
+
+@app.get("/service.js")
+async def service_script() -> Response:
+    script = service_info_script("hyperdeck")
+    return Response(script, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
 
 FRONTEND_DIR = program_path("frontend")
 
