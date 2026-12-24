@@ -18,12 +18,12 @@
         <form id="form">
             <input type="text" name="username" value="hyperdeck-tools" autocomplete="username" hidden>
             <label class="mb-4 block text-sm text-slate-300">Password
-                <input id="password" class="mt-1.5 block w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100" type="password" autocomplete="current-password" required autofocus>
+                <input id="password" class="ec-input mt-1.5 text-base" type="password" autocomplete="current-password" required autofocus>
             </label>
             <label class="mb-4 block text-sm text-slate-300" id="repeat-row" hidden>Repeat the password
-                <input id="repeat" class="mt-1.5 block w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100" type="password" autocomplete="new-password">
+                <input id="repeat" class="ec-input mt-1.5 text-base" type="password" autocomplete="new-password">
             </label>
-            <button id="submit" type="submit" class="w-full cursor-pointer rounded-md bg-brand-600 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-500 disabled:cursor-default disabled:opacity-60">Log in</button>
+            <button id="submit" type="submit" class="ec-btn ec-btn--primary w-full">Log in</button>
         </form>
         <p id="error" class="mt-4 text-sm text-red-300" role="alert" hidden></p>
         <button id="btn-language" type="button" class="mt-5 cursor-pointer text-sm text-slate-400 hover:text-slate-100" translate="no"></button>
