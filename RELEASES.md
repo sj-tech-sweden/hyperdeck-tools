@@ -1,5 +1,28 @@
 # Release Notes
 
+## [0.5.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.4.5...v0.5.0) (2026-12-24)
+
+
+### Features
+
+* clearer page, Swedish and a light theme ([#226](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/226)) ([fb611ba](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/fb611baa1e245bd365e0090032d57a2b53da60a2))
+* **frontend:** match the look of Stockwire Rental and Stagewire ([#221](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/221)) ([269ca5f](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/269ca5f586ef347017b431cee4eaec25d0e1b0d8))
+* **security:** protect both services with a shared password ([#218](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/218)) ([c244c34](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/c244c34c5922697d6609481c6db1bb1399bfab01))
+* **stagewire:** add authenticated integration API ([#180](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/180)) ([2d15279](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/2d15279044599e287a15e9bb99e2a52e3cc7de50))
+* **stagewire:** expose stored labels for telemetry read-back ([#182](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/182)) ([f938e6c](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/f938e6cf9ce358609d49ea81cc9f602d3176b2bf))
+
+
+### Bug Fixes
+
+* **frontend:** save schedule edits, update decks live and show lost connections ([#224](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/224)) ([4d5c47f](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/4d5c47f8905920dddf3ef3d3a2586adb7f4128dc))
+* **frontend:** ship the page styling with the app ([#220](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/220)) ([85d6bca](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/85d6bca7a6e8dfaa7553c80b8c3bdbd30199bb74))
+* **install:** keep Docker settings and install dependencies on update ([#217](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/217)) ([8e19de6](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/8e19de66151eb74c80cccca69ebf01a71be43817))
+* make the downloads start, and fetch YouTube stream keys ([#219](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/219)) ([2e58b36](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/2e58b3619d33d33b45979d942ee6b8acf94f97ef))
+* prevent lost recordings, lost settings and live-stream interruptions ([#216](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/216)) ([4f57853](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/4f57853fbb9ce7e10cfdfdd600453c2cf6846e2b))
+* **release:** use RELEASE_PLEASE_TOKEN PAT for write actions ([7dfa6e8](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/7dfa6e880421921eb079a7dc1041c2537240f837))
+* **release:** use RELEASE_PLEASE_TOKEN PAT for write actions ([16c3f85](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/16c3f853b569b25116b0f46ca89a5c36f651787d))
+* repair streaming, deck and settings features that did not work ([#225](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/225)) ([7183c10](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/7183c1022db2441cc2e5ca4063a30afc3d6348fa))
+
 ## v0.4.0 — Web Presenter Control
 
 Adds a full Web Presenter control layer: device discovery, stream profiles with
