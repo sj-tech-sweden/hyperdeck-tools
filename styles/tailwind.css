@@ -3,6 +3,7 @@
 @import "tailwindcss" source(none);
 @import "@sj-tech-sweden/ui/tailwind.css"; /* colours, fonts and corners, shared with Stockwire Rental and Stagewire */
 @import "@sj-tech-sweden/ui/icons.css" layer(components);
+@import "@sj-tech-sweden/ui/controls.css" layer(components); /* buttons, tabs, fields and messages */
 @source "../app/frontend/*.{html,js}";
 
 @font-face {
@@ -34,25 +35,11 @@
 }
 
 @layer components {
-  .tab-btn { padding: 8px 16px; font-size: 14px; font-weight: 500; color: var(--color-slate-400); border-bottom: 2px solid transparent; transition: all 0.15s; cursor: pointer; }
-  .tab-btn:hover { color: var(--color-slate-100); }
-  .tab-btn.active { color: var(--color-slate-100); border-bottom-color: var(--color-brand-400); }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
 
-  .bar-btn { display: inline-flex; min-width: 40px; min-height: 40px; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 4px; font-size: 14px; color: var(--color-slate-300); transition: all 0.15s; cursor: pointer; }
-  .bar-btn:hover { color: var(--color-slate-100); background: var(--color-slate-800); }
-
   .wp-cache-bar { height: 6px; border-radius: 3px; background: var(--color-slate-800); overflow: hidden; }
   .wp-cache-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
-
-  .toast { pointer-events: auto; max-width: 380px; padding: 12px 16px; border: 1px solid; border-left-width: 4px; border-radius: 4px; font-size: 13px; line-height: 1.4; color: var(--color-slate-100); background: var(--color-slate-900); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); opacity: 0; transform: translateX(100%); transition: all 0.25s ease; display: flex; align-items: start; gap: 8px; }
-  .toast.show { opacity: 1; transform: translateX(0); }
-  .toast.hide { opacity: 0; transform: translateX(100%); }
-  .toast-success { border-color: var(--color-emerald-500); }
-  .toast-error { border-color: var(--color-red-500); }
-  .toast-warning { border-color: var(--color-amber-500); }
-  .toast-info { border-color: var(--color-sky-500); }
 
   .schedule-row-item.drag-over { border-color: var(--color-brand-400) !important; background: --alpha(var(--color-brand-400) / 10%) !important; }
   .grid-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }

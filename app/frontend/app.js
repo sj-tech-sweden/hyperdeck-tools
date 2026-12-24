@@ -85,11 +85,11 @@ function showToast(message, type = 'info', durationMs = 4000) {
     const container = document.getElementById('toast-container');
     if (!container) return;
     const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
+    toast.className = `ec-toast ec-toast--${type === 'error' ? 'danger' : type}`;
     toast.innerHTML = `<span class="flex-1">${escHtml(message)}</span><button onclick="this.parentElement.remove()" aria-label="Close" class="text-current opacity-50 hover:opacity-100 cursor-pointer">&times;</button>`;
     container.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add('show'));
-    if (durationMs > 0) setTimeout(() => { toast.classList.remove('show'); toast.classList.add('hide'); setTimeout(() => toast.remove(), 300); }, durationMs);
+    requestAnimationFrame(() => toast.classList.add('ec-toast--shown'));
+    if (durationMs > 0) setTimeout(() => { toast.classList.remove('ec-toast--shown'); setTimeout(() => toast.remove(), 300); }, durationMs);
 }
 
 /**
@@ -103,8 +103,7 @@ function askUser(message, { confirmLabel = 'Continue', danger = false, input = n
     const asksForText = input !== null;
     document.getElementById('ask-message').textContent = message;
     confirmEl.textContent = confirmLabel;
-    ['bg-red-600', 'hover:bg-red-500'].forEach(name => confirmEl.classList.toggle(name, danger));
-    ['bg-brand-600', 'hover:bg-brand-500'].forEach(name => confirmEl.classList.toggle(name, !danger));
+    confirmEl.className = `ec-btn ec-btn--${danger ? 'danger' : 'primary'}`;
     inputEl.classList.toggle('hidden', !asksForText);
     inputEl.value = input || '';
     document.getElementById('ask-cancel').onclick = () => dialog.close('');
@@ -190,7 +189,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
             return `
                 <label class="${colClass} ${hiddenClass} text-xs text-slate-400 space-y-1">
                     <span class="block">${escHtml(field.label)}</span>
-                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
+                    <select class="ec-input ${klass}">
                         ${options}
                     </select>
                 </label>
@@ -206,7 +205,7 @@ function renderSlateFieldInputs(containerId, prefix, metadata = {}, compact = fa
         return `
             <label class="${colClass} ${hiddenClass} text-xs text-slate-400 space-y-1">
                 <span class="block">${escHtml(field.label)}</span>
-                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500">
+                <input type="${field.type}" value="${current}" ${attrs} class="ec-input ${klass}">
             </label>
         `;
     }).join('');
@@ -968,23 +967,23 @@ async function refreshDashboard() {
                 <div class="mt-4 flex items-center gap-2 border-t border-slate-800 pt-3">
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'record')"
                         ${isRecording ? 'disabled' : ''}
-                        class="flex-1 whitespace-nowrap rounded px-2 py-1.5 text-xs font-semibold text-slate-100 transition cursor-pointer ${isRecording ? 'bg-red-900/50 text-red-300/50 cursor-not-allowed' : 'bg-red-600 text-white hover:bg-red-500'}">
+                        class="ec-btn ec-btn--danger ec-btn--sm flex-1 whitespace-nowrap">
                         <span class="icon icon-record" aria-hidden="true"></span> ${isRecording ? 'Recording' : 'Record'}
                     </button>
                     <button onclick="playDeckNowFromCard(${jsIpAttr})"
-                        class="flex-1 rounded bg-emerald-600 hover:bg-emerald-500 px-2 py-1.5 text-xs font-semibold text-white transition cursor-pointer">
+                        class="ec-btn ec-btn--primary ec-btn--sm flex-1">
                         <span class="icon icon-play" aria-hidden="true"></span> Play
                     </button>
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'stop')"
-                        class="flex-1 rounded bg-slate-700 hover:bg-slate-600 px-2 py-1.5 text-xs font-semibold text-slate-100 transition cursor-pointer">
+                        class="ec-btn ec-btn--sm flex-1">
                         <span class="icon icon-stop" aria-hidden="true"></span> Stop
                     </button>
                     <button type="button" onclick="openDeckRecordings(${jsIpAttr}, ${jsNameAttr})"
-                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-slate-100 transition cursor-pointer" title="Recordings on the deck" aria-label="Recordings on the deck">
+                        class="ec-btn ec-btn--sm" title="Recordings on the deck" aria-label="Recordings on the deck">
                         <span class="icon icon-recordings" aria-hidden="true"></span>
                     </button>
                     <button type="button" onclick="openDeckSettings(${jsIpAttr}, ${jsNameAttr})"
-                        class="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:text-slate-100 transition cursor-pointer" title="Deck settings" aria-label="Deck settings">
+                        class="ec-btn ec-btn--sm" title="Deck settings" aria-label="Deck settings">
                         <span class="icon icon-settings" aria-hidden="true"></span>
                     </button>
                 </div>
@@ -997,11 +996,9 @@ async function refreshDashboard() {
             if (allRecording && Object.keys(state).length > 0) {
                 recordAllBtn.disabled = true;
                 recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> All recording';
-                recordAllBtn.className = 'rounded-md bg-red-900/50 px-4 py-2 text-sm font-semibold text-red-300/50 cursor-not-allowed transition';
             } else {
                 recordAllBtn.disabled = false;
                 recordAllBtn.innerHTML = '<span class="icon icon-record" aria-hidden="true"></span> Record all';
-                recordAllBtn.className = 'rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 transition cursor-pointer';
             }
         }
     } catch (e) { console.error("Error updates tracking dropped out: ", e); }
@@ -1062,7 +1059,7 @@ function createDestinationRowElement(path = '') {
     const div = document.createElement('div');
     div.className = 'flex gap-2 items-center row-destination-item';
     div.innerHTML = `
-        <input type="text" placeholder="/mnt/storage/ingest" aria-label="Destination path" value="${escHtml(path)}" class="dest-path block w-full rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-slate-100 ring-1 ring-inset ring-slate-800 focus:outline-none font-mono">
+        <input type="text" placeholder="/mnt/storage/ingest" aria-label="Destination path" value="${escHtml(path)}" class="ec-input dest-path font-mono">
         <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer p-1" title="Browse folders" aria-label="Browse folders"><span class="icon icon-folder" aria-hidden="true"></span></button>
         <button onclick="this.parentElement.remove()" aria-label="Remove folder" title="Remove folder" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
     `;
@@ -1124,8 +1121,8 @@ async function loadStorageDestinations() {
                     <div class="text-xs text-slate-500 mt-0.5">Queue: ${escHtml(queueText)}</div>
                 </div>
                 <div class="flex items-center gap-1">
-                    <button onclick="editStorageDestination(${jsArg(dest.id)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-slate-100 transition cursor-pointer">Edit</button>
-                    <button onclick="deleteStorageDestination(${jsArg(dest.id)}, ${jsArg(dest.label)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Remove</button>
+                    <button onclick="editStorageDestination(${jsArg(dest.id)})" class="ec-btn ec-btn--sm">Edit</button>
+                    <button onclick="deleteStorageDestination(${jsArg(dest.id)}, ${jsArg(dest.label)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Remove</button>
                 </div>
             `;
             list.appendChild(row);
@@ -1247,7 +1244,7 @@ function onStoragePluginTypeChanged() {
         const fieldType = field.type === 'password' ? 'password' : 'text';
         wrapper.innerHTML = `
             <label class="block text-xs text-slate-400 mb-1">${escHtml(field.label)}${field.required ? ' *' : ''}</label>
-            <input id="sd-field-${escAttr(field.key)}" type="${fieldType}" ${fieldType === 'password' ? 'onfocus="this.select()" autocomplete="new-password"' : ''} placeholder="${escAttr(field.default || '')}" value="${escAttr(currentStorageDestConfig[field.key] || field.default || '')}" class="w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1.5 text-slate-300 focus:outline-none font-mono">
+            <input id="sd-field-${escAttr(field.key)}" type="${fieldType}" ${fieldType === 'password' ? 'onfocus="this.select()" autocomplete="new-password"' : ''} placeholder="${escAttr(field.default || '')}" value="${escAttr(currentStorageDestConfig[field.key] || field.default || '')}" class="ec-input font-mono">
         `;
         fieldsContainer.appendChild(wrapper);
     });
@@ -1255,7 +1252,7 @@ function onStoragePluginTypeChanged() {
     if (storageType === 'sharepoint') {
         const helper = document.createElement('div');
         helper.innerHTML = `
-            <button type="button" onclick="listSharepointSites()" class="mt-2 text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 hover:text-slate-100 transition cursor-pointer">List available sites</button>
+            <button type="button" onclick="listSharepointSites()" class="ec-btn ec-btn--sm mt-2">List available sites</button>
             <div id="sd-sharepoint-sites" class="mt-2 space-y-1"></div>
         `;
         fieldsContainer.appendChild(helper);
@@ -1437,11 +1434,11 @@ function createDeckRowElement(name='', ip='', stage='', port='9993') {
     const div = document.createElement('div');
     div.className = 'flex flex-wrap gap-2 items-center row-deck-item';
     div.innerHTML = `
-        <input type="text" placeholder="Deck name" aria-label="Device name" value="${escHtml(name)}" class="d-name block w-1/4 min-w-0 flex-1 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-slate-100 ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <input type="text" placeholder="IP address" aria-label="IP address or hostname" value="${escHtml(ip)}" class="d-ip block w-1/3 min-w-0 flex-1 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-slate-100 ring-1 ring-inset ring-slate-800 focus:outline-none">
-        <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="d-port block w-16 shrink-0 rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-slate-100 ring-1 ring-inset ring-slate-800 focus:outline-none">
+        <input type="text" placeholder="Deck name" aria-label="Device name" value="${escHtml(name)}" class="ec-input d-name w-1/4 min-w-0 flex-1">
+        <input type="text" placeholder="IP address" aria-label="IP address or hostname" value="${escHtml(ip)}" class="ec-input d-ip w-1/3 min-w-0 flex-1">
+        <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="ec-input d-port w-16 shrink-0">
         <button onclick="this.parentElement.remove()" aria-label="Remove deck" title="Remove deck" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
-        <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" ${perDeck ? '' : 'disabled'} class="d-stage ${perDeck ? '' : 'hidden'} w-full rounded-md border-0 bg-slate-950 px-2 py-1 text-xs text-slate-100 ring-1 ring-inset ring-slate-800 focus:outline-none">
+        <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" ${perDeck ? '' : 'disabled'} class="ec-input d-stage ${perDeck ? '' : 'hidden'}">
     `;
     return div;
 }
@@ -1494,7 +1491,7 @@ function renderDiscoveryList(list, devices, onAdd) {
                 ${device.label ? `<span class="ml-2" translate="no">${escHtml(device.label)}</span>` : ''}
                 ${device.existing ? `<div class="text-xs text-emerald-300 mt-0.5">Already added as ${escHtml(device.existing)}</div>` : ''}
             </div>
-            <button class="text-xs px-3 py-1.5 rounded border bg-brand-600/30 text-brand-300 border-brand-500/30 enabled:hover:bg-brand-600 enabled:hover:text-white enabled:cursor-pointer disabled:opacity-60 transition"></button>
+            <button class="ec-btn ec-btn--soft ec-btn--sm"></button>
         `;
         const button = li.querySelector('button');
         button.innerText = device.existing ? 'Added' : 'Add';
@@ -1804,19 +1801,19 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
             <div class="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,2fr)_8.5rem_6.5rem_minmax(0,1fr)]">
                 <label class="col-span-2 sm:col-span-1 text-xs text-slate-400 space-y-1">
                     <span class="block">Title</span>
-                    <input type="text" placeholder="Evening Service" value="${escAttr(item.planned_title)}" class="sch-title block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                    <input type="text" placeholder="Evening Service" value="${escAttr(item.planned_title)}" class="ec-input sch-title">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Date</span>
-                    <input type="date" value="${datePart}" class="sch-date block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                    <input type="date" value="${datePart}" class="ec-input sch-date">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Time</span>
-                    <input type="time" step="60" value="${timePart}" class="sch-time block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                    <input type="time" step="60" value="${timePart}" class="ec-input sch-time">
                 </label>
                 <label class="col-span-2 sm:col-span-1 text-xs text-slate-400 space-y-1">
                     <span class="block">Stage</span>
-                    <input type="text" list="cfg-stage-options" title="Leave empty if the event is for every stage." placeholder="All stages" value="${escAttr(stage)}" class="sch-stage block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                    <input type="text" list="cfg-stage-options" title="Leave empty if the event is for every stage." placeholder="All stages" value="${escAttr(stage)}" class="ec-input sch-stage">
                 </label>
             </div>
             <button onclick="deleteScheduleRow(this)" class="text-rose-400/90 hover:text-rose-300 text-xs px-1 cursor-pointer" title="Delete event" aria-label="Delete event"><span class="icon icon-close" aria-hidden="true"></span></button>
@@ -1832,7 +1829,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
         <div class="sch-slate-fields mt-2 space-y-2 hidden">
             <label class="block text-xs text-slate-400 space-y-1">
                 <span class="block">Event ID ${hintBadge('Optional. Created when the event is saved.')}</span>
-                <input type="text" placeholder="event_001" value="${escAttr(item.id)}" class="sch-id block w-full rounded border border-slate-800 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:outline-none">
+                <input type="text" placeholder="event_001" value="${escAttr(item.id)}" class="ec-input sch-id">
             </label>
             <div class="text-xs text-slate-400 space-y-1">
                 <span class="block">Slate for this event ${hintBadge('Used for recordings of this event.')}</span>
@@ -1849,7 +1846,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                             return `
                                 <label class="text-xs text-slate-400 space-y-1">
                                     <span class="block">${escHtml(field.label)}</span>
-                                    <select class="${klass} block w-full rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                                    <select class="ec-input ${klass}">
                                         ${options}
                                     </select>
                                 </label>
@@ -1863,7 +1860,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                         return `
                             <label class="text-xs text-slate-400 space-y-1">
                                 <span class="block">${escHtml(field.label)}</span>
-                                <input type="${field.type}" value="${current}" ${attrs} class="${klass} block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                                <input type="${field.type}" value="${current}" ${attrs} class="ec-input ${klass}">
                             </label>
                         `;
                     }).join('')}
@@ -1876,14 +1873,14 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
         <div class="sch-stream-fields hidden mt-2 grid grid-cols-3 gap-2">
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Protocol</span>
-                    <select onchange="wpOnRowProtocolChanged(this)" class="sch-protocol block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                    <select onchange="wpOnRowProtocolChanged(this)" class="ec-input sch-protocol">
                         <option value="rtmp" ${item.protocol === 'rtmp' || !item.protocol ? 'selected' : ''}>RTMP</option>
                         <option value="srt" ${item.protocol === 'srt' ? 'selected' : ''}>SRT</option>
                     </select>
                 </label>
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Quality</span>
-                    <select class="sch-quality block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                    <select class="ec-input sch-quality">
                         <option value="Streaming High" ${item.quality === 'Streaming High' ? 'selected' : ''}>Streaming High</option>
                         <option value="Streaming Medium" ${item.quality === 'Streaming Medium' || !item.quality ? 'selected' : ''}>Streaming Medium</option>
                         <option value="Streaming Low" ${item.quality === 'Streaming Low' ? 'selected' : ''}>Streaming Low</option>
@@ -1894,7 +1891,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                 </label>
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Video mode</span>
-                    <select class="sch-video-mode block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                    <select class="ec-input sch-video-mode">
                         <option value="Auto" ${item.video_mode === 'Auto' || !item.video_mode ? 'selected' : ''}>Auto</option>
                         <option value="1080p59.94" ${item.video_mode === '1080p59.94' ? 'selected' : ''}>1080p59.94</option>
                         <option value="1080p50" ${item.video_mode === '1080p50' ? 'selected' : ''}>1080p50</option>
@@ -1904,39 +1901,39 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Primary address</span>
-                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="rtmp://..." class="sch-primary-url block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="rtmp://..." class="ec-input sch-primary-url font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Primary stream key</span>
-                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="stream-key" class="sch-primary-key block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="stream-key" class="ec-input sch-primary-key font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Backup address</span>
-                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="rtmp://..." class="sch-backup-url block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="rtmp://..." class="ec-input sch-backup-url font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'srt' ? 'hidden' : ''}">
                     <span class="block">Backup stream key</span>
-                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="stream-key" class="sch-backup-key block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="stream-key" class="ec-input sch-backup-key font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">Primary SRT address</span>
-                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-primary block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.primary_url || '')}" placeholder="srt://host:port?streamid=..." class="ec-input sch-srt-primary font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">Primary passphrase</span>
-                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="optional" class="sch-srt-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.primary_key || '')}" placeholder="optional" class="ec-input sch-srt-passphrase font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">Backup SRT address</span>
-                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="srt://host:port?streamid=..." class="sch-srt-backup block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="text" value="${escAttr(item.backup_url || '')}" placeholder="srt://host:port?streamid=..." class="ec-input sch-srt-backup font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1 ${(item.protocol || 'rtmp') === 'rtmp' ? 'hidden' : ''}">
                     <span class="block">Backup passphrase</span>
-                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="optional" class="sch-srt-backup-passphrase block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none font-mono">
+                    <input type="password" value="${escAttr(item.backup_key || '')}" placeholder="optional" class="ec-input sch-srt-backup-passphrase font-mono">
                 </label>
                 <label class="text-xs text-slate-400 space-y-1">
                     <span class="block">Stream profile</span>
-                    <select onchange="wpOnRowProfileChanged(this)" class="sch-stream-profile block w-full rounded border border-slate-800 bg-slate-950 text-xs px-2 py-1 text-slate-200 focus:outline-none">
+                    <select onchange="wpOnRowProfileChanged(this)" class="ec-input sch-stream-profile">
                         <option value="">None</option>
                         ${item.stream_profile ? `<option value="${escAttr(item.stream_profile)}" selected translate="no">${escHtml(item.stream_profile)}</option>` : ''}
                     </select>
@@ -2145,7 +2142,7 @@ function renderPluginInputs(containerId, prefix, inputs) {
         input.type = inp.type || 'text';
         input.id = `${prefix}-input-${inp.name}`;
         input.name = inp.name;
-        input.className = 'w-24 rounded bg-slate-950 border border-slate-800 text-xs px-2 py-1 text-slate-300 focus:outline-none focus:ring-1 focus:ring-brand-500';
+        input.className = 'ec-input w-24';
         if (inp.placeholder) input.placeholder = inp.placeholder;
         if (inp.default === 'current_year') {
             input.value = new Date().getFullYear();
@@ -2837,7 +2834,7 @@ function renderSettingsGroupsFieldEditor(settings = {}, optionSuggestions = {}, 
         return `
         <label class="text-xs text-slate-400 space-y-1">
             <span class="block">${escHtml(field.label)}</span>
-            <input id="${field.id}" type="${field.type}"${listAttr} value="${escHtml(String(settings[field.key] || ''))}" placeholder="${escHtml(field.placeholder)}" class="block w-full rounded border border-slate-800 bg-slate-900 text-xs px-2 py-1.5 text-slate-200 focus:outline-none">
+            <input id="${field.id}" type="${field.type}"${listAttr} value="${escHtml(String(settings[field.key] || ''))}" placeholder="${escHtml(field.placeholder)}" class="ec-input">
             ${datalistHtml}
         </label>
     `;
@@ -3155,8 +3152,6 @@ function formatDeckCard() {
     if (checkbox) checkbox.checked = false;
     if (confirmBtn) {
         confirmBtn.disabled = true;
-        confirmBtn.classList.add('cursor-not-allowed');
-        confirmBtn.classList.remove('cursor-pointer', 'hover:bg-rose-600', 'hover:text-slate-100');
     }
 
     if (checkbox && !checkbox.dataset.bound) {
@@ -3164,13 +3159,6 @@ function formatDeckCard() {
             const btn = document.getElementById('btn-confirm-deck-format');
             if (!btn) return;
             btn.disabled = !checkbox.checked;
-            if (checkbox.checked) {
-                btn.classList.remove('cursor-not-allowed');
-                btn.classList.add('cursor-pointer', 'hover:bg-rose-600', 'hover:text-slate-100');
-            } else {
-                btn.classList.add('cursor-not-allowed');
-                btn.classList.remove('cursor-pointer', 'hover:bg-rose-600', 'hover:text-slate-100');
-            }
         });
         checkbox.dataset.bound = 'true';
     }
@@ -3350,22 +3338,22 @@ async function loadDeckRecordingsList() {
 
             const pickBtn = document.createElement('button');
             pickBtn.type = 'button';
-            pickBtn.className = 'text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-slate-100 transition cursor-pointer mr-1';
+            pickBtn.className = 'ec-btn ec-btn--sm mr-1';
             pickBtn.textContent = 'Use';
             pickBtn.addEventListener('click', () => selectClipForPlayback(name, clipId));
 
             const btn = document.createElement('button');
             btn.type = 'button';
             if (transferStatus === 'completed') {
-                btn.className = 'text-xs bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
+                btn.className = 'ec-btn ec-btn--soft ec-btn--sm';
                 btn.textContent = 'Done';
                 btn.disabled = true;
             } else if (transferStatus === 'in_progress') {
-                btn.className = 'text-xs bg-amber-600/20 text-amber-300 border border-amber-500/30 rounded px-2 py-1 cursor-not-allowed opacity-60';
+                btn.className = 'ec-btn ec-btn--sm text-amber-300';
                 btn.textContent = 'Active';
                 btn.disabled = true;
             } else {
-                btn.className = 'text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer';
+                btn.className = 'ec-btn ec-btn--soft ec-btn--sm';
                 btn.textContent = 'Transfer';
                 btn.addEventListener('click', () => transferDeckRecording(name));
             }
@@ -4502,9 +4490,9 @@ async function switchAppTab(tab) {
 
     activeTab = tab;
     localStorage.setItem('activeTab', tab);
-    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.ec-tab').forEach(btn => btn.classList.remove('ec-tab--active'));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-    document.getElementById(`tab-${tab}`).classList.add('active');
+    document.getElementById(`tab-${tab}`).classList.add('ec-tab--active');
     document.getElementById(`panel-${tab}`).classList.add('active');
     updateConnectionBanner();
 
@@ -4678,9 +4666,9 @@ function renderWpPresenterCards() {
                     <span class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(status)}</span>
                 </div>
                 <div class="flex shrink-0 gap-1 whitespace-nowrap">
-                    <button onclick="openWpPresenterModal(${jsArg(name)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Edit</button>
-                    <button onclick="wpOpenSettings(${jsArg(host)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 transition cursor-pointer">Settings</button>
-                    <button onclick="wpRemovePresenter(${jsArg(name)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 transition cursor-pointer">Remove</button>
+                    <button onclick="openWpPresenterModal(${jsArg(name)})" class="ec-btn ec-btn--sm">Edit</button>
+                    <button onclick="wpOpenSettings(${jsArg(host)})" class="ec-btn ec-btn--sm">Settings</button>
+                    <button onclick="wpRemovePresenter(${jsArg(name)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Remove</button>
                 </div>
             </div>
             ${eventInfoHtml}
@@ -4696,8 +4684,8 @@ function renderWpPresenterCards() {
                 </div>
             </div>
             <div class="flex gap-2">
-                <button onclick="wpStreamStart(${jsArg(host)})" ${streaming ? 'disabled' : ''} class="flex-1 text-xs ${streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-play" aria-hidden="true"></span> Start stream</button>
-                <button onclick="wpStreamStop(${jsArg(host)})" ${!streaming ? 'disabled' : ''} class="flex-1 text-xs ${!streaming ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600 hover:text-white'} rounded px-2 py-1.5 transition cursor-pointer"><span class="icon icon-stop" aria-hidden="true"></span> End stream</button>
+                <button onclick="wpStreamStart(${jsArg(host)})" ${streaming ? 'disabled' : ''} class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm flex-1"><span class="icon icon-play" aria-hidden="true"></span> Start stream</button>
+                <button onclick="wpStreamStop(${jsArg(host)})" ${!streaming ? 'disabled' : ''} class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm flex-1"><span class="icon icon-stop" aria-hidden="true"></span> End stream</button>
             </div>
         `;
         container.appendChild(card);
@@ -4975,49 +4963,49 @@ async function wpOpenSettings(host) {
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Name</div>';
-        html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save label</button>`;
+        html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="ec-input"></div>`;
+        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save label</button>`;
 
         (data.network_interfaces || []).forEach((ifc, idx) => {
             html += '<div class="border-t border-slate-800 my-3"></div>';
             html += `<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Network interface ${idx}: ${escHtml(ifc.Name || '')}</div>`;
             html += wpDsRow('MAC address', ifc['MAC Address']);
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Address</label><select id="wpds-net-dhcp-${idx}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"><option value="true"${ifc['Dynamic IP'] === 'true' ? ' selected' : ''}>Automatic (DHCP)</option><option value="false"${ifc['Dynamic IP'] === 'false' ? ' selected' : ''}>Fixed address</option></select></div>`;
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Fixed address (IP/mask)</label><input id="wpds-net-addr-${idx}" value="${escAttr(ifc['Static Addresses'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Gateway</label><input id="wpds-net-gw-${idx}" value="${escAttr(ifc['Static Gateway'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">DNS servers</label><input id="wpds-net-dns-${idx}" value="${escAttr(ifc['Static DNS Servers'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 font-mono focus:outline-none"></div>`;
-            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Priority</label><input id="wpds-net-prio-${idx}" value="${escAttr(ifc['Priority'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none"></div>`;
-            html += `<button onclick="wpSaveDeviceNetwork(${jsArg(host)}, ${idx})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save interface ${idx}</button>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Address</label><select id="wpds-net-dhcp-${idx}" class="ec-input"><option value="true"${ifc['Dynamic IP'] === 'true' ? ' selected' : ''}>Automatic (DHCP)</option><option value="false"${ifc['Dynamic IP'] === 'false' ? ' selected' : ''}>Fixed address</option></select></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Fixed address (IP/mask)</label><input id="wpds-net-addr-${idx}" value="${escAttr(ifc['Static Addresses'] || '')}" class="ec-input font-mono"></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Gateway</label><input id="wpds-net-gw-${idx}" value="${escAttr(ifc['Static Gateway'] || '')}" class="ec-input font-mono"></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">DNS servers</label><input id="wpds-net-dns-${idx}" value="${escAttr(ifc['Static DNS Servers'] || '')}" class="ec-input font-mono"></div>`;
+            html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Priority</label><input id="wpds-net-prio-${idx}" value="${escAttr(ifc['Priority'] || '')}" class="ec-input"></div>`;
+            html += `<button onclick="wpSaveDeviceNetwork(${jsArg(host)}, ${idx})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save interface ${idx}</button>`;
         });
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Audio</div>';
-        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio on the monitor output</label><select id="wpds-audio-source" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(audio['Available Monitor Out Audio Sources'], audio['Current Monitor Out Audio Source'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save audio</button>`;
+        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio on the monitor output</label><select id="wpds-audio-source" class="ec-input">${wpDsSelectOptions(audio['Available Monitor Out Audio Sources'], audio['Current Monitor Out Audio Source'])}</select></div>`;
+        html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save audio</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
-        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
-        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
-        html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="mt-2 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save display</button>`;
+        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="ec-input">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
+        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="ec-input">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
+        html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save display</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Stream settings</div>';
         html += `
             <div class="grid grid-cols-2 gap-2 mt-2">
-                <div><label class="text-slate-500 block mb-1">Video mode</label><select id="wpds-videomode" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(s['Available Video Modes'], s['Video Mode'])}</select></div>
-                <div><label class="text-slate-500 block mb-1">Quality</label><select id="wpds-quality" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(s['Available Quality Levels'], s['Current Quality Level'])}</select></div>
-                <div><label class="text-slate-500 block mb-1">Platform</label><select id="wpds-platform" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions([...(s['Available Default Platforms'] || '').split(','), ...(s['Available Custom Platforms'] || '').split(',')].join(','), s['Current Platform'])}</select></div>
-                <div><label class="text-slate-500 block mb-1">Server</label><select id="wpds-server" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none">${wpDsSelectOptions(s['Available Servers'], s['Current Server'])}</select></div>
+                <div><label class="text-slate-500 block mb-1">Video mode</label><select id="wpds-videomode" class="ec-input">${wpDsSelectOptions(s['Available Video Modes'], s['Video Mode'])}</select></div>
+                <div><label class="text-slate-500 block mb-1">Quality</label><select id="wpds-quality" class="ec-input">${wpDsSelectOptions(s['Available Quality Levels'], s['Current Quality Level'])}</select></div>
+                <div><label class="text-slate-500 block mb-1">Platform</label><select id="wpds-platform" class="ec-input">${wpDsSelectOptions([...(s['Available Default Platforms'] || '').split(','), ...(s['Available Custom Platforms'] || '').split(',')].join(','), s['Current Platform'])}</select></div>
+                <div><label class="text-slate-500 block mb-1">Server</label><select id="wpds-server" class="ec-input">${wpDsSelectOptions(s['Available Servers'], s['Current Server'])}</select></div>
             </div>
-            <div class="mt-2"><label class="text-slate-500 block mb-1">Current URL</label><input id="wpds-url" value="${escAttr(s['Current URL'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none font-mono"></div>
-            <div class="mt-2"><label class="text-slate-500 block mb-1">Stream key</label><input id="wpds-key" value="${escAttr(s['Stream Key'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none font-mono"></div>
-            <div class="mt-2"><label class="text-slate-500 block mb-1">Password</label><input id="wpds-password" type="password" value="${escAttr(s['Password'] || '')}" class="w-full rounded bg-slate-950 border border-slate-800 px-2 py-1.5 text-slate-300 focus:outline-none font-mono"></div>
+            <div class="mt-2"><label class="text-slate-500 block mb-1">Current URL</label><input id="wpds-url" value="${escAttr(s['Current URL'] || '')}" class="ec-input font-mono"></div>
+            <div class="mt-2"><label class="text-slate-500 block mb-1">Stream key</label><input id="wpds-key" value="${escAttr(s['Stream Key'] || '')}" class="ec-input font-mono"></div>
+            <div class="mt-2"><label class="text-slate-500 block mb-1">Password</label><input id="wpds-password" type="password" value="${escAttr(s['Password'] || '')}" class="ec-input font-mono"></div>
         `;
 
         html += '<div class="flex gap-2 mt-4">';
-        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="flex-1 text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1.5 hover:bg-brand-600 hover:text-white transition cursor-pointer">Save settings</button>`;
-        html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2.5 py-1.5 hover:bg-slate-700 transition cursor-pointer">Refresh</button>`;
+        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm flex-1">Save settings</button>`;
+        html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="ec-btn ec-btn--sm">Refresh</button>`;
         html += '</div>';
         html += '<p id="wpds-result" class="text-xs text-slate-400 mt-2 whitespace-pre-wrap"></p>';
 
@@ -5369,9 +5357,9 @@ async function loadWpProfiles() {
                             <span class="text-xs text-slate-500 ml-2">${escHtml(desc)}</span>
                         </div>
                         <div class="flex gap-1 ml-2 shrink-0">
-                            <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="text-xs bg-brand-600/20 text-brand-300 border border-brand-500/30 rounded px-2 py-1 hover:bg-brand-600 hover:text-white transition cursor-pointer">Apply ▸</button>
-                            <button onclick="wpEditProfile(${jsArg(p.name)})" class="text-xs bg-slate-800 text-slate-300 border border-slate-700 rounded px-2 py-1 hover:bg-slate-700 hover:text-slate-100 transition cursor-pointer">Edit</button>
-                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="text-xs bg-rose-600/20 text-rose-300 border border-rose-500/30 rounded px-2 py-1 hover:bg-rose-600 hover:text-white transition cursor-pointer">Remove</button>
+                            <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--sm">Apply ▸</button>
+                            <button onclick="wpEditProfile(${jsArg(p.name)})" class="ec-btn ec-btn--sm">Edit</button>
+                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Remove</button>
                         </div>
                     `;
                     container.appendChild(row);
