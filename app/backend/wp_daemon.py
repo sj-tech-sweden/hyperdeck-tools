@@ -16,6 +16,7 @@ from app.backend.utils import atomic_json_write, describe_error
 from app.backend.wp_audit import log_wp_apply
 from app.backend.wp_control import (
     WP_PORT,
+    find_ignored_settings,
     get_identity,
     get_stream_settings,
     get_stream_state,
@@ -120,6 +121,8 @@ async def _wp_poll_single_presenter(
                 "name": name,
                 "connected": True,
                 "streaming": state.get("status") == "Streaming",
+                "live": is_stream_live(state.get("status")),
+                "pending_change": get_wp_pending_change(host) is not None,
                 "status": state.get("status", "Unknown"),
                 "duration": state.get("duration", ""),
                 "bitrate": state.get("bitrate", "0"),
@@ -206,7 +209,7 @@ def resolve_wp_targets(config: dict[str, Any], target: dict[str, Any]) -> list[d
     for p in presenters:
         if role and p["role"] != role:
             continue
-        if stage and p["stage"] != stage:
+        if stage and p["stage"].lower() != stage.lower():
             continue
         result.append(p)
     return result
@@ -233,6 +236,10 @@ def _srt_endpoint(stream_config: dict[str, Any], side: str) -> tuple[str, str]:
     return "", ""
 
 
+# The platform that a Web Presenter uses for an address that is entered by hand.
+CUSTOM_URL_PLATFORM = "Custom URL H.264"
+
+
 def build_wp_device_settings(device: dict[str, Any], stream_config: dict[str, Any]) -> dict[str, str]:
     """Build the device-facing STREAM SETTINGS payload for one presenter.
 
@@ -240,51 +247,47 @@ def build_wp_device_settings(device: dict[str, Any], stream_config: dict[str, An
     the Primary server; backup units get backup keys/URLs and the Secondary server.
     Supports both RTMP and SRT (Custom URL) transports.
     """
-    settings: dict[str, str] = {}
-    video_mode = str(stream_config.get("video_mode") or "").strip()
     platform = str(stream_config.get("platform") or "").strip()
-    quality = str(stream_config.get("quality") or "").strip()
-    if video_mode:
-        settings["Video Mode"] = video_mode
-    if platform:
-        settings["Current Platform"] = platform
-    if quality:
-        settings["Current Quality Level"] = quality
-
     protocol = str(stream_config.get("protocol") or "rtmp").strip().lower()
-    role = str(device.get("role") or "").strip().lower()
+    side = "backup" if str(device.get("role") or "").strip().lower() == "backup" else "primary"
 
+    transport: dict[str, str] = {}
     if protocol == "srt":
-        url, passphrase = _srt_endpoint(stream_config, "backup" if role == "backup" else "primary")
+        url, passphrase = _srt_endpoint(stream_config, side)
         if not url:
             # Without an address the device would keep streaming to its old one.
             return {}
-        settings["Current Server"] = "Custom"
-        settings["Current Platform"] = "Custom URL H.264"
-        settings["Current URL"] = url
+        platform = CUSTOM_URL_PLATFORM
+        transport = {"Current Server": "Custom", "Current URL": url}
         if passphrase:
-            settings["Password"] = passphrase
+            transport["Password"] = passphrase
     else:
-        is_custom = platform in ("Custom", "Custom URL H.264")
-        if role == "backup":
-            if is_custom:
-                settings["Current Server"] = "Custom"
-                if stream_config.get("backup_url"):
-                    settings["Current URL"] = str(stream_config["backup_url"])
-            else:
-                settings["Current Server"] = "Secondary"
-            if stream_config.get("backup_key"):
-                settings["Stream Key"] = str(stream_config["backup_key"])
+        url = str(stream_config.get(f"{side}_url") or "").strip()
+        key = str(stream_config.get(f"{side}_key") or "").strip()
+        has_address = any(str(stream_config.get(f"{name}_url") or "").strip() for name in ("primary", "backup"))
+        if not platform and not has_address:
+            # A key alone goes with the platform that the device already uses.
+            transport = {"Current Server": "Secondary" if side == "backup" else "Primary"} if key else {}
+        elif platform in ("", "Custom", CUSTOM_URL_PLATFORM):
+            if not url:
+                # Without an address the device would keep streaming to its old one.
+                return {}
+            # The device has no platform called "Custom", and ignores names it does not know.
+            platform = CUSTOM_URL_PLATFORM
+            transport = {"Current Server": "Custom", "Current URL": url}
         else:
-            if is_custom:
-                settings["Current Server"] = "Custom"
-                if stream_config.get("primary_url"):
-                    settings["Current URL"] = str(stream_config["primary_url"])
-            else:
-                settings["Current Server"] = "Primary"
-            if stream_config.get("primary_key"):
-                settings["Stream Key"] = str(stream_config["primary_key"])
-    return settings
+            transport = {"Current Server": "Secondary" if side == "backup" else "Primary"}
+        if key:
+            transport["Stream Key"] = key
+
+    # The platform comes before the server and the quality, because it decides which ones exist.
+    settings = {
+        "Video Mode": str(stream_config.get("video_mode") or "").strip(),
+        "Current Platform": platform,
+        "Current Quality Level": str(stream_config.get("quality") or "").strip(),
+        **transport,
+    }
+    return {name: value for name, value in settings.items() if value}
 
 
 def load_profile_settings(name: str) -> dict[str, Any] | None:
@@ -361,7 +364,8 @@ def get_wp_pending_change(host: str) -> dict[str, Any] | None:
 
 def clear_wp_pending_change(host: str) -> None:
     with _pending_lock:
-        _wp_pending_changes.pop(host, None)
+        if _wp_pending_changes.pop(host, None) is None:
+            return
         data = dict(_wp_pending_changes)
     atomic_json_write(PENDING_CHANGES_FILE, data)
 
@@ -385,7 +389,7 @@ async def apply_settings_to_targets(
         device_settings = build_wp_device_settings(device, settings)
         if not device_settings:
             results.append({
-                "host": host, "name": device["name"], "status": "skipped", "reason": "no address for this role",
+                "host": host, "name": device["name"], "status": "skipped", "reason": "no settings for this role",
             })
             continue
         state = global_presenter_state_cache.get(host, {})
@@ -398,8 +402,14 @@ async def apply_settings_to_targets(
         try:
             ok = await set_stream_settings(host, device_settings, port=device["port"])
             if ok:
-                log_wp_apply(host, "apply_targets", details=device_settings)
-                results.append({"host": host, "name": device["name"], "status": "applied"})
+                clear_wp_pending_change(host)
+                ignored = await find_ignored_settings(host, device_settings, port=device["port"])
+                log_wp_apply(host, "apply_targets", details=device_settings,
+                             error=f"ignored: {', '.join(ignored)}" if ignored else "")
+                results.append({
+                    "host": host, "name": device["name"],
+                    "status": "incomplete" if ignored else "applied", "ignored": ignored,
+                })
             else:
                 log_wp_apply(host, "apply_targets", details=device_settings, status="rejected")
                 results.append({"host": host, "name": device["name"], "status": "rejected"})
@@ -411,7 +421,7 @@ async def apply_settings_to_targets(
 
 # --- Auto-apply bookkeeping ---
 
-_last_auto_applied_event_id = ""
+_auto_applied: dict[str, Any] = {"event_id": "", "hosts": set()}
 
 
 def _load_active_event() -> dict[str, Any]:
@@ -436,6 +446,38 @@ def _find_schedule_event(event_id: str, config: dict[str, Any]) -> dict[str, Any
     except Exception:
         return None
     return next((e for e in schedule if str(e.get("id", "")).strip() == event_id), None)
+
+
+async def _auto_apply_active_event(config: dict[str, Any]) -> None:
+    """Send the stream settings of the active event to its stage, once per device.
+
+    A device that is offline or fails is tried again on the next round.
+    """
+    if not config.get("wp_auto_apply_event"):
+        _auto_applied.update(event_id="", hosts=set())
+        return
+    active_id = str(_load_active_event().get("id", "")).strip()
+    if active_id != _auto_applied["event_id"]:
+        _auto_applied.update(event_id=active_id, hosts=set())
+    event = _find_schedule_event(active_id, config)
+    stage = str((event or {}).get("stage") or "").strip()
+    if not event or not stage:
+        return
+    settings = _resolve_event_stream_config(event)
+    waiting = [
+        device["host"] for device in resolve_wp_targets(config, {"stage": stage})
+        if device["host"] not in _auto_applied["hosts"]
+        and global_presenter_state_cache.get(device["host"], {}).get("connected")
+        and build_wp_device_settings(device, settings)
+    ]
+    if not waiting:
+        return
+    result = await apply_settings_to_targets(settings, {"hosts": waiting}, config)
+    for item in result["results"]:
+        # A device that refuses the settings would refuse them again.
+        if item["status"] != "error":
+            _auto_applied["hosts"].add(item["host"])
+    logger.info("Sent event %s to stage %s: %s", active_id, stage, result)
 
 
 async def _wp_monitor_loop() -> None:
@@ -495,28 +537,7 @@ async def _wp_monitor_loop() -> None:
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to apply queued change to %s: %s", host, e)
 
-        # Guarded auto-apply of the active event's profile to its stage.
-        if config.get("wp_auto_apply_event"):
-            active = _load_active_event()
-            active_id = str(active.get("id", "")).strip()
-            global _last_auto_applied_event_id
-            if active_id and active_id != _last_auto_applied_event_id:
-                _last_auto_applied_event_id = active_id
-                event = _find_schedule_event(active_id, config)
-                if event:
-                    event_settings = _resolve_event_stream_config(event)
-                    stage = str(event.get("stage") or "").strip()
-                    if event_settings and stage:
-                        try:
-                            res = await apply_settings_to_targets(
-                                event_settings, {"stage": stage}, config
-                            )
-                            logger.info(
-                                "Auto-applied event %s to stage %s: %s",
-                                active_id, stage, res,
-                            )
-                        except Exception as e:  # noqa: BLE001
-                            logger.warning("Auto-apply of event %s failed: %s", active_id, e)
+        await _auto_apply_active_event(config)
 
         try:
             await asyncio.wait_for(_wp_monitor_stop_event.wait(), timeout=2.0)

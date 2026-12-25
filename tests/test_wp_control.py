@@ -125,9 +125,16 @@ def _make_mock_reader_writer(response_data: bytes):
     preamble = b"PROTOCOL PREAMBLE:\r\nVersion: 1.0\r\nEND PRELUDE:\r\n"
     reader = AsyncMock()
     reader.readuntil = AsyncMock(return_value=preamble)
-    reader.read = AsyncMock(return_value=response_data)
+    unread = bytearray(response_data)
+
+    async def _read(_size):
+        chunk = bytes(unread)
+        unread.clear()
+        return chunk
+
+    reader.read = _read
     writer = MagicMock()
-    writer.write = MagicMock()
+    writer.write = MagicMock(side_effect=lambda _data: unread.__setitem__(slice(None), response_data))
     writer.drain = AsyncMock()
     writer.close = MagicMock()
     writer.wait_closed = AsyncMock()
@@ -330,7 +337,7 @@ class TestAsyncWpFunctions:
         # set_wp_block builds the block body; send_wp_command adds the trailing
         # blank-line terminator, so the captured command has no trailing CRLFs.
         assert captured["command"] == (
-            "AUDIO SETTINGS\r\nCurrent Monitor Out Audio Source: Remote Source"
+            "AUDIO SETTINGS:\r\nCurrent Monitor Out Audio Source: Remote Source"
         )
 
     def test_start_stream(self):

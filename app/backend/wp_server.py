@@ -36,6 +36,7 @@ from app.backend.utils import (
 from app.backend.wp_audit import log_wp_apply, redact_existing_log
 from app.backend.wp_control import (
     WP_PORT,
+    find_ignored_settings,
     get_audio_settings,
     get_identity,
     get_network,
@@ -58,6 +59,7 @@ from app.backend.wp_daemon import (
     _enumerate_presenters,
     _resolve_event_stream_config,
     apply_settings_to_targets,
+    clear_wp_pending_change,
     global_presenter_state_cache,
     load_profile_settings,
 )
@@ -266,72 +268,6 @@ async def wp_sse_events(request: Request):
 
 # --- Stream Control Routes ---
 
-@app.post("/api/wp/stream/start")
-async def wp_stream_start(payload: dict[str, Any] | None = None):
-    hosts = []
-    if payload and "hosts" in payload:
-        hosts = payload["hosts"]
-    elif payload and "name" in payload:
-        config = await _get_config()
-        presenters = config.get("webpresenters", {})
-        name = payload["name"]
-        if name in presenters:
-            host, port = _parse_wp_host_port(presenters[name])
-            hosts = [host]
-    else:
-        hosts = list(global_presenter_state_cache.keys())
-
-    results = []
-    for host in hosts:
-        try:
-            config = await _get_config()
-            presenters = config.get("webpresenters", {})
-            port = WP_PORT
-            for name, value in presenters.items():
-                h, p = _parse_wp_host_port(value)
-                if h == host:
-                    port = p
-                    break
-            ok = await start_stream(host, port=port)
-            results.append({"host": host, "success": ok})
-        except Exception as e:
-            results.append({"host": host, "success": False, "error": describe_error(e)})
-    return {"results": results}
-
-
-@app.post("/api/wp/stream/stop")
-async def wp_stream_stop(payload: dict[str, Any] | None = None):
-    hosts = []
-    if payload and "hosts" in payload:
-        hosts = payload["hosts"]
-    elif payload and "name" in payload:
-        config = await _get_config()
-        presenters = config.get("webpresenters", {})
-        name = payload["name"]
-        if name in presenters:
-            host, port = _parse_wp_host_port(presenters[name])
-            hosts = [host]
-    else:
-        hosts = list(global_presenter_state_cache.keys())
-
-    results = []
-    for host in hosts:
-        try:
-            config = await _get_config()
-            presenters = config.get("webpresenters", {})
-            port = WP_PORT
-            for name, value in presenters.items():
-                h, p = _parse_wp_host_port(value)
-                if h == host:
-                    port = p
-                    break
-            ok = await stop_stream(host, port=port)
-            results.append({"host": host, "success": ok})
-        except Exception as e:
-            results.append({"host": host, "success": False, "error": describe_error(e)})
-    return {"results": results}
-
-
 def _lookup_wp_port(host: str, config: dict[str, Any]) -> int:
     """Look up the TCP port for a given host from the config."""
     presenters = config.get("webpresenters", {})
@@ -342,47 +278,56 @@ def _lookup_wp_port(host: str, config: dict[str, Any]) -> int:
     return WP_PORT
 
 
-def _wp_action_hosts(config: dict[str, Any]) -> list[str]:
-    """Hosts to act on for start-all/stop-all.
+def _wp_action_hosts(config: dict[str, Any], payload: dict[str, Any] | None = None) -> list[str]:
+    """Hosts to start or stop: the ones in *payload*, or all of them.
 
     Prefer the live state cache; if it hasn't been populated yet (e.g. right
     after startup before the monitor loop runs), fall back to the configured
     presenters so the buttons still work.
     """
+    if payload and "hosts" in payload:
+        return payload["hosts"]
+    if payload and "name" in payload:
+        presenters = config.get("webpresenters", {})
+        name = payload["name"]
+        return [_parse_wp_host_port(presenters[name])[0]] if name in presenters else []
     hosts = list(global_presenter_state_cache.keys())
     if not hosts:
         hosts = [p["host"] for p in _enumerate_presenters(config) if p.get("host")]
     return hosts
 
 
+async def _run_stream_action(action, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Start or stop streams on all devices at once, so that one offline device delays no other."""
+    config = await _get_config()
+
+    async def _run(host: str) -> dict[str, Any]:
+        try:
+            return {"host": host, "success": await action(host, port=_lookup_wp_port(host, config))}
+        except Exception as e:
+            return {"host": host, "success": False, "error": describe_error(e)}
+
+    return {"results": list(await asyncio.gather(*(_run(host) for host in _wp_action_hosts(config, payload))))}
+
+
+@app.post("/api/wp/stream/start")
+async def wp_stream_start(payload: dict[str, Any] | None = None):
+    return await _run_stream_action(start_stream, payload)
+
+
+@app.post("/api/wp/stream/stop")
+async def wp_stream_stop(payload: dict[str, Any] | None = None):
+    return await _run_stream_action(stop_stream, payload)
+
+
 @app.post("/api/wp/stream/start-all")
 async def wp_stream_start_all():
-    config = await _get_config()
-    hosts = _wp_action_hosts(config)
-    results = []
-    for host in hosts:
-        try:
-            port = _lookup_wp_port(host, config)
-            ok = await start_stream(host, port=port)
-            results.append({"host": host, "success": ok})
-        except Exception as e:
-            results.append({"host": host, "success": False, "error": describe_error(e)})
-    return {"results": results}
+    return await _run_stream_action(start_stream)
 
 
 @app.post("/api/wp/stream/stop-all")
 async def wp_stream_stop_all():
-    config = await _get_config()
-    hosts = _wp_action_hosts(config)
-    results = []
-    for host in hosts:
-        try:
-            port = _lookup_wp_port(host, config)
-            ok = await stop_stream(host, port=port)
-            results.append({"host": host, "success": ok})
-        except Exception as e:
-            results.append({"host": host, "success": False, "error": describe_error(e)})
-    return {"results": results}
+    return await _run_stream_action(stop_stream)
 
 
 # --- Device Settings Routes ---
@@ -452,8 +397,10 @@ async def update_device_settings(host: str, payload: dict[str, Any]):
             )
         ok = await set_stream_settings(host, payload)
         if ok:
+            # A change that still waits for the stream to end would overwrite this newer one.
+            clear_wp_pending_change(host)
             log_wp_apply(host, "device_settings", details=payload)
-            return {"status": "ok", "host": host}
+            return {"status": "ok", "host": host, "ignored": await find_ignored_settings(host, payload)}
         log_wp_apply(host, "device_settings", details=payload, status="rejected")
         raise HTTPException(status_code=502, detail="Device rejected settings update.")
     except HTTPException:
