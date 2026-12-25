@@ -99,9 +99,7 @@ async def fetch_keys(event_id: str = "", **kwargs) -> dict:
     if not all([client_id, client_secret, refresh_token]):
         return _error(
             event_id,
-            "YouTube OAuth2 credentials not configured. "
-            "Set YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, "
-            "and YOUTUBE_REFRESH_TOKEN environment variables.",
+            "Not signed in to YouTube. Enter the Client ID and Client Secret, then press Sign in with Google.",
         )
 
     try:

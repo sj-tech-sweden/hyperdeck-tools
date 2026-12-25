@@ -362,9 +362,9 @@
 
                     <!-- Stream Configuration -->
                     <div class="rounded-lg border border-slate-800 bg-slate-900 p-5">
-                        <div class="flex items-center justify-between mb-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <h3 class="text-sm font-semibold text-slate-300">Stream settings</h3>
-                            <div class="flex gap-2">
+                            <div class="flex gap-2 whitespace-nowrap">
                                 <button onclick="wpLoadActiveToForm()" class="ec-btn ec-btn--sm">Load current</button>
                                 <button onclick="wpSaveStreamConfig()" id="btn-wp-save-stream" class="ec-btn ec-btn--soft ec-btn--sm">Save</button>
                             </div>
@@ -952,7 +952,7 @@
                 <p id="settings-groups-status" class="text-xs text-slate-500 min-h-[1.25rem]"></p>
             </div>
 
-            <div class="flex justify-end gap-2 border-t border-slate-800 pt-4 mt-4">
+            <div class="flex flex-wrap justify-end gap-2 border-t border-slate-800 pt-4 mt-4">
                 <button type="button" onclick="closeSettingsGroupsModal()" class="ec-btn ec-btn--sm">Close</button>
                 <button type="button" onclick="applySettingsGroupsDraftToSelected()" class="ec-btn ec-btn--soft ec-btn--sm">Send without saving</button>
                 <button type="button" onclick="saveSettingsGroupsGroup()" class="ec-btn ec-btn--soft ec-btn--sm">Save group</button>
@@ -1029,15 +1029,15 @@
                         <button type="button" onclick="loadDeckClipOptions()" title="Refresh clips" aria-label="Refresh clips" class="ec-btn ec-btn--sm"><span class="icon icon-refresh" aria-hidden="true"></span></button>
                     </div>
                     <div class="grid grid-cols-12 gap-2 items-end">
-                        <label class="col-span-3 text-xs text-slate-400 space-y-1">
+                        <label class="col-span-4 sm:col-span-3 text-xs text-slate-400 space-y-1">
                             <span class="block">Clip ID</span>
                             <input id="drm-clip-id" type="number" min="1" step="1" placeholder="1" class="ec-input">
                         </label>
-                        <label class="col-span-5 text-xs text-slate-400 space-y-1">
+                        <label class="col-span-8 sm:col-span-5 text-xs text-slate-400 space-y-1">
                             <span class="block">Start time (optional)</span>
                             <input id="drm-play-at" type="datetime-local" class="ec-input">
                         </label>
-                        <div class="col-span-4 flex gap-1.5 justify-end">
+                        <div class="col-span-12 sm:col-span-4 flex gap-1.5 justify-end">
                             <button type="button" onclick="cueDeckPlayback()" class="ec-btn ec-btn--sm">Cue</button>
                             <button type="button" onclick="playDeckNow()" class="ec-btn ec-btn--soft ec-btn--sm">Play</button>
                             <button type="button" onclick="scheduleDeckPlayback()" class="ec-btn ec-btn--soft ec-btn--sm">Play at start time</button>
