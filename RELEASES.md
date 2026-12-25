@@ -1,5 +1,12 @@
 # Release Notes
 
+## [0.5.1](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.5.0...v0.5.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* correct Web Presenter settings, recording names and storage uploads ([#235](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/235)) ([f8ba00e](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/f8ba00e6be80e52f0f2134495495dcc5faade4cc))
+
 ## [0.5.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.4.5...v0.5.0) (2026-12-24)
 
 
