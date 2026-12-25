@@ -1,0 +1,43 @@
+name: Something does not work
+description: Report a problem with HyperDeck Tools
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Do not include passwords or stream keys.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we repeat it?
+      placeholder: |
+        1. Press ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown at the bottom of the page.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options: [Docker, Linux without Docker, Windows download, macOS download, Other]
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and software version
+      placeholder: HyperDeck Studio HD Mini, 8.4
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "`docker logs hyperdeck-tools` or `journalctl -u hyperdeck-tools`. Remove passwords and stream keys."
+      render: text

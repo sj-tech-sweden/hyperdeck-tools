@@ -4,31 +4,67 @@
 [![Release](https://img.shields.io/github/v/release/sj-tech-sweden/hyperdeck-tools)](https://github.com/sj-tech-sweden/hyperdeck-tools/releases/latest)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io-blue)](https://ghcr.io/sj-tech-sweden/hyperdeck-tools)
 
-A FastAPI + frontend control panel for multi-HyperDeck workflows with:
-
-- deck monitoring and discovery
-- config management (destinations, naming template, stages)
-- schedule sync via plugins
-- automatic active-event selection with drift control
+Control several Blackmagic HyperDecks and Web Presenters from one web page. Recordings are
+copied from the decks, named by your schedule, and uploaded to your storage.
 
 ## Features
 
-- Active Equipment dashboard with per-deck next event and auto-match info
-- Stage-aware scheduling:
-  - one global stage for all decks
-  - or per-deck stage assignment
-- Dynamic Event Index Mappings with:
-  - in-scope filtering
-  - manual row editing
-  - date/time/stage support
-- Plugin system for schedule ingestion
-  - `gullbrannafestivalen_scraper`
-  - `excel_schedule_uploader` (default Excel upload plugin)
-  - See [docs/creating-plugins.md](docs/creating-plugins.md) for the plugin authoring guide
+**HyperDecks**
+
+- Record, stop and play on one deck or on all of them
+- Copies each new recording from the deck to one or more folders, and checks that it is complete
+- Names recordings from the schedule, with a template you choose
+- Change deck settings, format cards, and send the same settings to several decks
+
+**Web Presenters**
+
+- Start and end streams, one at a time or all together
+- Stream settings and keys for YouTube, Twitch, Facebook, Restream.IO or your own RTMP or SRT address
+- Primary and backup devices, saved profiles, and stream settings for each event
+- Fetches the stream key from YouTube. See [docs/webpresenter-setup.md](docs/webpresenter-setup.md)
+
+**Schedule**
+
+- One schedule for both, typed in on the page or read from an Excel or CSV file
+- Chooses the active event by its start time and stage, or by hand
+- [Plugins](docs/creating-plugins.md) can fetch a schedule from other places
+
+**Storage**
+
+- Uploads recordings to Nextcloud, NFS, S3, SharePoint, OneDrive or a Windows share (SMB)
+- Tries again when an upload fails, and continues after a restart. See [Storage](#storage)
 
 ## UI Screenshot
 
 ![HyperDeck Tools UI](docs/images/hyperdeck-tools.png)
+
+## Supported devices
+
+| Device | What it needs |
+| --- | --- |
+| HyperDeck with a network connection | The [HyperDeck Ethernet Protocol](https://documents.blackmagicdesign.com/DeveloperManuals/HyperDeckEthernetProtocol.pdf), and FTP for copying recordings |
+| Web Presenter with a network connection | The [Web Presenter Ethernet Protocol](https://documents.blackmagicdesign.com/DeveloperManuals/WebPresenterEthernetProtocol.pdf) |
+
+Not every model has been tested. The app has a full list of setting choices for the HyperDeck
+Studio Mini. For other models it asks the deck, and may only show the current values. If
+something does not work on your model, please
+[open an issue](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/new/choose).
+
+## Network ports
+
+| From | To | Port | Used for |
+| --- | --- | --- | --- |
+| Your browser | The app | TCP 8008 | The page and HyperDecks |
+| Your browser | The app | TCP 8009 | Web Presenters |
+| The app | HyperDecks | TCP 9993 | Control |
+| The app | HyperDecks | TCP 21, and the ports that FTP then chooses | Copying recordings |
+| The app | Web Presenters | TCP 9977 | Control |
+
+Storage and YouTube need their own connections out from the app. Open 8008 and 8009 only on a
+network you trust, never to the internet.
+
+**Scan network** searches the network that the app is on, and at most about 1,000 addresses.
+Add devices on other networks by their IP address.
 
 ## Requirements
 
@@ -223,11 +259,24 @@ View logs:
 journalctl -u hyperdeck-tools -f
 ```
 
-## Excel Upload Plugin
+## Storage
 
-Plugin name: `excel_schedule_uploader`
+Recordings are first copied to the folders under **Settings → Folders to copy recordings to**.
+From there they are uploaded to each storage you add under **Cloud and network storage**.
 
-Use the upload panel in **Schedule** when this plugin is selected.
+| Storage | Guide |
+| --- | --- |
+| NFS | [docs/nfs-auto-mount.md](docs/nfs-auto-mount.md) |
+| SharePoint and OneDrive | [docs/sharepoint-setup-guide.md](docs/sharepoint-setup-guide.md) |
+| Nextcloud, S3 and SMB | Fill in the fields, then press **Test connection** |
+| Something else | [Write a plugin](docs/creating-storage-plugins.md) |
+
+A failed upload is tried again after 30 seconds and after 5 minutes. After that the page shows
+it, with a button to try again.
+
+## Schedule from an Excel file
+
+Choose **Excel Schedule Upload** under **Schedule** and upload the file.
 
 Bundled sample workbook:
 
@@ -261,14 +310,12 @@ If you want a starting point, duplicate and edit the bundled template workbook:
 
 - [templates/schedule_template.xlsx](templates/schedule_template.xlsx)
 
-## Auto Event Selection
+## The active event
 
-In Service Operations:
+Recordings are named by the active event. Under **Settings → Stages**:
 
-- `Automatic Event Selection`:
-  - `Enabled`: active event is auto-selected from nearest in-scope event
-  - `Disabled`: use manual Set Active
-- `Max Time Difference (minutes)` controls drift tolerance
+- **Choose the active event** picks it automatically by start time, or lets you press **Set active**
+- **Allowed time difference (minutes)** is how far from its start time an event can become active
 
 ## Tokens
 
@@ -280,7 +327,8 @@ Naming template supports tokens including:
 - `{planned_title}`
 - `{original_base}`
 - `{ext}`
-- `{year}` `{month}` `{day}`
+- `{year}` `{month}` `{day}` `{weekday_sv3}`
+- `{hour}` `{minute}` `{second}`
 
 ## Notes
 
@@ -340,6 +388,13 @@ Example schedule event row:
   }
 }
 ```
+
+## Help and contributing
+
+- Report a problem or suggest something: [open an issue](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/new/choose).
+  The version is shown at the bottom of the page.
+- Report a security problem in private: see [SECURITY.md](SECURITY.md)
+- Change the code: see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 

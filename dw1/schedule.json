@@ -1,3 +1,0 @@
-[{"id":"e1","planned_title":"Morning \"Praise\" Service","start_time":"2026-12-23 09:00","stage":"Main Stage","protocol":"rtmp","platform":"YouTube","quality":"Streaming High","primary_url":"rtmp://a/live2","primary_key":"KEY1"},
-{"id":"e2","planned_title":"Youth Night","start_time":"2026-12-23 19:00","stage":"Youth Stage","protocol":"rtmp","platform":"YouTube","primary_key":"KEY2"},
-{"id":"e3","planned_title":"Evening Concert","start_time":"2026-12-23 20:00","stage":"Main Stage","protocol":"rtmp","platform":"YouTube","primary_key":"KEY3"}]

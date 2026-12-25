@@ -161,3 +161,37 @@ def test_profiles_apply_endpoint(wp_paths, monkeypatch):
 
         missing = client.post("/api/wp/profiles/apply", json={"profile": "ghost", "target": {}})
         assert missing.status_code == 404
+
+
+def test_a_restart_does_not_send_the_active_event_again(wp_paths, monkeypatch):
+    monkeypatch.setattr(daemon, "ACTIVE_EVENT_FILE", str(wp_paths / "active.json"))
+    monkeypatch.setattr(daemon, "AUTO_APPLIED_FILE", str(wp_paths / "applied.json"))
+    monkeypatch.setattr(daemon, "_auto_applied", {"event_id": "", "hosts": []})
+    sent = []
+
+    async def _apply(_settings, target, _config):
+        sent.append(target["hosts"])
+        return {"results": [{"host": host, "status": "applied"} for host in target["hosts"]]}
+
+    monkeypatch.setattr(daemon, "apply_settings_to_targets", _apply)
+    config = {
+        "wp_auto_apply_event": True, "webpresenters": {"A": "10.0.0.1", "B": "10.0.0.2"},
+        "wp_stages": {"A": "Main", "B": "Main"},
+    }
+    _write(wp_paths / "schedule.json", [
+        {"id": name, "stage": "Main", "platform": "YouTube", "quality": "Streaming High"} for name in ("e1", "e2")
+    ])
+    _write(wp_paths / "active.json", {"id": "e1"})
+    daemon.global_presenter_state_cache["10.0.0.1"] = {"connected": True}
+    asyncio.run(daemon._auto_apply_active_event(config))
+
+    monkeypatch.setattr(daemon, "_auto_applied", {"event_id": "", "hosts": []})
+    daemon._load_auto_applied()
+    daemon.global_presenter_state_cache["10.0.0.2"] = {"connected": True}
+    asyncio.run(daemon._auto_apply_active_event(config))
+    asyncio.run(daemon._auto_apply_active_event(config))
+    assert sent == [["10.0.0.1"], ["10.0.0.2"]]
+
+    _write(wp_paths / "active.json", {"id": "e2"})
+    asyncio.run(daemon._auto_apply_active_event(config))
+    assert sent[2:] == [["10.0.0.1", "10.0.0.2"]]

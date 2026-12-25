@@ -787,4 +787,8 @@ const SWEDISH = {
     'Current Platform': 'Plattform',
     'Current Quality Level': 'Kvalitet',
     'Not signed in to YouTube. Enter the Client ID and Client Secret, then press Sign in with Google.': 'Inte inloggad på YouTube. Fyll i Client ID och Client Secret och tryck sedan på Logga in med Google.',
+    'The deck is recording, so only the current values can be chosen. Open this again when it has stopped.': 'Inspelaren spelar in, så bara de nuvarande värdena går att välja. Öppna det här igen när den har stoppat.',
+    'The deck is recording. Try again when it has stopped.': 'Inspelaren spelar in. Försök igen när den har stoppat.',
+    'Searched {0}, because the whole network is too large. Add other devices by their IP address.': 'Sökte igenom {0}, eftersom hela nätverket är för stort. Lägg till andra enheter med deras IP-adress.',
+    'Version {0}': 'Version {0}',
 };

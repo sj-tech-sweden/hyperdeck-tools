@@ -31,6 +31,7 @@ CONFIG_FILE = data_path("config.json")
 SCHEDULE_FILE = data_path("schedule.json")
 STREAM_PROFILES_FILE = data_path("stream_profiles.json")
 PENDING_CHANGES_FILE = data_path("wp_pending_changes.json")
+AUTO_APPLIED_FILE = data_path("wp_auto_applied.json")
 
 # Shared state cache for all Web Presenters, keyed by host IP.
 global_presenter_state_cache: dict[str, dict[str, Any]] = {}
@@ -421,7 +422,27 @@ async def apply_settings_to_targets(
 
 # --- Auto-apply bookkeeping ---
 
-_auto_applied: dict[str, Any] = {"event_id": "", "hosts": set()}
+# The event that was last sent and the devices that got it, kept in a file so that a restart does not send it again.
+_auto_applied: dict[str, Any] = {"event_id": "", "hosts": []}
+
+
+def _remember_auto_applied(event_id: str, hosts: list[str]) -> None:
+    if _auto_applied == {"event_id": event_id, "hosts": hosts}:
+        return
+    _auto_applied.update(event_id=event_id, hosts=hosts)
+    try:
+        atomic_json_write(AUTO_APPLIED_FILE, _auto_applied)
+    except OSError as exc:
+        logger.warning("Could not save which devices got the active event: %s", exc)
+
+
+def _load_auto_applied() -> None:
+    try:
+        with open(AUTO_APPLIED_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        _auto_applied.update(event_id=str(saved["event_id"]), hosts=list(saved["hosts"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 
 
 def _load_active_event() -> dict[str, Any]:
@@ -454,11 +475,11 @@ async def _auto_apply_active_event(config: dict[str, Any]) -> None:
     A device that is offline or fails is tried again on the next round.
     """
     if not config.get("wp_auto_apply_event"):
-        _auto_applied.update(event_id="", hosts=set())
+        _remember_auto_applied("", [])
         return
     active_id = str(_load_active_event().get("id", "")).strip()
     if active_id != _auto_applied["event_id"]:
-        _auto_applied.update(event_id=active_id, hosts=set())
+        _remember_auto_applied(active_id, [])
     event = _find_schedule_event(active_id, config)
     stage = str((event or {}).get("stage") or "").strip()
     if not event or not stage:
@@ -473,10 +494,9 @@ async def _auto_apply_active_event(config: dict[str, Any]) -> None:
     if not waiting:
         return
     result = await apply_settings_to_targets(settings, {"hosts": waiting}, config)
-    for item in result["results"]:
-        # A device that refuses the settings would refuse them again.
-        if item["status"] != "error":
-            _auto_applied["hosts"].add(item["host"])
+    # A device that refuses the settings would refuse them again.
+    done = [item["host"] for item in result["results"] if item["status"] != "error"]
+    _remember_auto_applied(active_id, _auto_applied["hosts"] + done)
     logger.info("Sent event %s to stage %s: %s", active_id, stage, result)
 
 
@@ -549,6 +569,7 @@ def start_wp_background_monitor() -> None:
     global _wp_monitor_task, _wp_monitor_stop_event
     if _wp_monitor_task and not _wp_monitor_task.done():
         return
+    _load_auto_applied()
     _wp_monitor_stop_event = asyncio.Event()
     _wp_monitor_task = asyncio.create_task(_wp_monitor_loop())
 

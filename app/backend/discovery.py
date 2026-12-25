@@ -8,10 +8,10 @@ import psutil
 from app.backend.wp_control import WP_PORT, check_connectivity, get_identity
 
 
-def get_active_interface_network():
+def get_active_interface() -> ipaddress.IPv4Interface:
     """
     Finds the primary active network interface that routes traffic out,
-    and returns its corresponding ipaddress.IPv4Network object.
+    and returns this machine's address and network on it.
     Defaults to 192.168.1.0/24 if it can't determine it reliably.
     """
     local_ip = "127.0.0.1"
@@ -33,9 +33,21 @@ def get_active_interface_network():
     for interface_name, addrs in interfaces.items():
         for addr in addrs:
             if addr.family == socket.AF_INET and addr.address == local_ip:
-                return ipaddress.IPv4Interface(f"{local_ip}/{addr.netmask}").network
+                return ipaddress.IPv4Interface(f"{local_ip}/{addr.netmask}")
 
-    return ipaddress.IPv4Network("192.168.1.0/24")
+    return ipaddress.IPv4Interface("192.168.1.0/24")
+
+# A larger network takes minutes to search, and thousands of connection attempts can look like an attack.
+LARGEST_SCAN_PREFIX = 22  # 1022 addresses
+
+
+def get_network_to_scan() -> tuple[ipaddress.IPv4Network, bool]:
+    """Return the part of the network to search, and whether that is all of it."""
+    interface = get_active_interface()
+    if interface.network.prefixlen >= LARGEST_SCAN_PREFIX:
+        return interface.network, True
+    return ipaddress.IPv4Interface(f"{interface.ip}/{LARGEST_SCAN_PREFIX}").network, False
+
 
 async def check_hyperdeck_port(ip, port=9993, timeout=0.5):
     """
@@ -68,7 +80,7 @@ async def scan_network_worker(queue, results, semaphore):
             queue.task_done()
 
 async def discover_hyperdecks():
-    network = get_active_interface_network()
+    network, complete = get_network_to_scan()
 
     queue = asyncio.Queue()
     for host in network.hosts():
@@ -92,6 +104,7 @@ async def discover_hyperdecks():
 
     return {
         "subnet_scanned": str(network),
+        "complete": complete,
         "found": results
     }
 
@@ -104,7 +117,7 @@ async def discover_web_presenters() -> dict[str, Any]:
     device type. Identity lookups are best-effort: a device that answers the
     port probe but not IDENTITY is still reported with a generic model.
     """
-    network = get_active_interface_network()
+    network, complete = get_network_to_scan()
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -132,4 +145,4 @@ async def discover_web_presenters() -> dict[str, Any]:
             await _check(ip_str)
 
     await asyncio.gather(*[_bounded(ip) for ip in hosts], return_exceptions=True)
-    return {"found": found, "subnet": str(network), "scanned": len(hosts)}
+    return {"found": found, "subnet": str(network), "complete": complete, "scanned": len(hosts)}

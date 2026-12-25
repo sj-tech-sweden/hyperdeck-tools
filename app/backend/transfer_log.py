@@ -73,20 +73,10 @@ def _make_key(host: str, slot_id: str, remote_filename: str) -> str:
     return f"{host}:{slot_id}:{remote_filename}"
 
 
-def reconcile_in_progress_transfers() -> int:
-    """Mark any orphaned in_progress transfers as failed (call on startup)."""
+def interrupted_transfers() -> list[dict[str, Any]]:
+    """Return the transfers that had not finished when the program stopped (call on startup)."""
     with _transfer_lock:
-        transfers = _load_transfers()
-        changed = False
-        for entry in transfers.values():
-            if entry.get("status") == "in_progress":
-                entry["status"] = "failed"
-                entry["timestamp"] = datetime.datetime.now().isoformat()
-                changed = True
-        if changed:
-            _save_transfers(transfers)
-            logger.info("Reconciled orphaned in_progress transfers on startup")
-        return sum(1 for e in transfers.values() if e.get("status") == "in_progress")
+        return [dict(entry) for entry in _load_transfers().values() if entry.get("status") == "in_progress"]
 
 
 def log_transfer_start(

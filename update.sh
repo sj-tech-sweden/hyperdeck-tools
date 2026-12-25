@@ -333,6 +333,15 @@ if ! configure_mount_permissions; then
   warn "NFS mount-point permissions may need to be configured manually."
 fi
 
+# --- Settings that earlier versions kept in the repository ---
+# After the update that removed them, git can still list a changed one as a conflict,
+# and then it refuses to stash. The file itself stays.
+for data_file in app/backend/active_stream.json app/backend/stream_profiles.json; do
+  if [ -n "$(git ls-files --unmerged -- "$data_file")" ]; then
+    git rm --quiet --cached -- "$data_file"
+  fi
+done
+
 # --- Stash changes (including untracked files) ---
 STASHED=0
 if ! git diff --quiet HEAD 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard 2>/dev/null)" ]; then
