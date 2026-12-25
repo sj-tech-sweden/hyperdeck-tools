@@ -33,7 +33,7 @@ def _build_start_time(row: dict[str, Any]) -> str:
     time_part = row.get("time")
     if date_part and time_part:
         d = _format_datetime(date_part).split(" ")[0]
-        t = str(time_part).strip()[:5]
+        t = ":".join(str(time_part).strip().replace(".", ":").split(":")[:2])
         return f"{d} {t}"
     return ""
 

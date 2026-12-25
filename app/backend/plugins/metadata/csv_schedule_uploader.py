@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import io
 from typing import Any
 
 from app.backend.paths import data_path
@@ -8,6 +9,15 @@ from app.backend.paths import data_path
 PLUGIN_LABEL = "CSV Schedule Upload"
 PLUGIN_DESCRIPTION = "Upload a .csv file and convert rows into schedule entries."
 PLUGIN_SUPPORTS_FILE_UPLOAD = True
+
+
+def _read_text(file_path: str) -> str:
+    with open(file_path, "rb") as f:
+        data = f.read()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")  # Excel on Windows, unless told otherwise
 
 
 def _norm_header(value: Any) -> str:
@@ -23,7 +33,7 @@ def _build_start_time(row: dict[str, Any]) -> str:
     time_part = row.get("time")
     if date_part and time_part:
         d = str(date_part).strip()
-        t = str(time_part).strip()[:5]
+        t = ":".join(str(time_part).strip().replace(".", ":").split(":")[:2])
         return f"{d} {t}"
     return ""
 
@@ -31,12 +41,12 @@ def _build_start_time(row: dict[str, Any]) -> str:
 def scrape(file_path: str = data_path("uploads/schedule.csv")) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
 
-    with open(file_path, "r", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        if not reader.fieldnames:
-            return []
-
-        for row in reader:
+    text = _read_text(file_path)
+    # Excel separates with semicolons where a comma is the decimal sign, as in Sweden.
+    header = text.partition("\n")[0]
+    delimiter = max(",;\t", key=header.count)
+    if text:
+        for row in csv.DictReader(io.StringIO(text), delimiter=delimiter):
             raw = {_norm_header(k): v for k, v in row.items()}
 
             start_time = _build_start_time(raw)
