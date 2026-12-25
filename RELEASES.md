@@ -1,5 +1,17 @@
 # Release Notes
 
+## [0.6.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.5.1...v0.6.0) (2026-12-25)
+
+
+### Features
+
+* **ui:** use Source Sans 3 for text ([#239](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/239)) ([906b184](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/906b184f1c3ad140c8acc44d7afd43b7e5016103))
+
+
+### Bug Fixes
+
+* continue copying after a restart, and complete the README ([#238](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/238)) ([1eeedc4](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/1eeedc47b782052e38304e4fd3c474a4650da878))
+
 ## [0.5.1](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.5.0...v0.5.1) (2026-12-25)
 
 
