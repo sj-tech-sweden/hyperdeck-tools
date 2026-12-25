@@ -35,7 +35,7 @@ def _get_s3_client(config: dict):
     kwargs = {
         "aws_access_key_id": config.get("access_key", ""),
         "aws_secret_access_key": config.get("secret_key", ""),
-        "region_name": config.get("region", "us-east-1"),
+        "region_name": config.get("region") or "us-east-1",
     }
     endpoint_url = config.get("endpoint_url", "").strip()
     if endpoint_url:

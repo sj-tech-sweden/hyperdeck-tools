@@ -13,6 +13,7 @@ Setup:
 
 import logging
 import os
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -202,38 +203,62 @@ def _list_sites(token: str) -> list[dict]:
 
 
 
+def _get_item_url(config: dict, remote_name: str) -> str:
+    import urllib.parse
+
+    folder = config.get("drive_path", "/HyperDeck").strip().strip("/")
+    path = f"/{folder}/{remote_name}" if folder else f"/{remote_name}"
+    return f"{_get_drive_base_url(config)}:{urllib.parse.quote(path, safe='/')}:"
+
+
+# Microsoft requires a multiple of 320 KiB, and at most 60 MiB.
+_PART_SIZE = 32 * 320 * 1024
+
+
+def _upload_in_parts(local_path: str, item_url: str, token: str) -> None:
+    """Upload a file in an upload session, because a single request is limited to 250 MB."""
+    import requests
+
+    headers = {"Authorization": f"Bearer {token}"}
+    size = os.path.getsize(local_path)
+    if size == 0:
+        raise ValueError("the file is empty")
+    session = requests.post(
+        f"{item_url}/createUploadSession", headers=headers, timeout=30,
+        json={"item": {"@microsoft.graph.conflictBehavior": "replace"}},
+    )
+    session.raise_for_status()
+    # The address holds its own permission, and refuses the token.
+    upload_url = session.json()["uploadUrl"]
+
+    with open(local_path, "rb") as f:
+        start = 0
+        while start < size:
+            f.seek(start)
+            part = f.read(_PART_SIZE)
+            part_range = f"bytes {start}-{start + len(part) - 1}/{size}"
+            for attempt in range(4):
+                time.sleep(2 * attempt)
+                try:
+                    resp = requests.put(upload_url, data=part, headers={"Content-Range": part_range}, timeout=300)
+                except requests.RequestException:
+                    if attempt == 3:
+                        raise
+                    continue
+                if resp.status_code < 500 and resp.status_code != 429:
+                    break
+            resp.raise_for_status()
+            start += len(part)
+
+
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured SharePoint/OneDrive drive."""
     if not os.path.exists(local_path):
         return False
 
     try:
-        token = _get_access_token(config)
-        base_url = _get_drive_base_url(config)
-        drive_path = config.get("drive_path", "/HyperDeck").strip().rstrip("/")
-        upload_path = f"{drive_path}/{remote_name}" if drive_path else remote_name
-        import urllib.parse
-        encoded_path = urllib.parse.quote(upload_path, safe="/")
-        upload_url = f"{base_url}:{encoded_path}:/content"
-
-        import requests
-
-        with open(local_path, "rb") as f:
-            resp = requests.put(
-                upload_url,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/octet-stream",
-                },
-                data=f,
-                timeout=300,
-        )
-
-        if resp.status_code in (200, 201):
-            return True
-
-        logger.error("SharePoint upload failed: HTTP %d for %s", resp.status_code, upload_url)
-        return False
+        _upload_in_parts(local_path, _get_item_url(config, remote_name), _get_access_token(config))
+        return True
     except ImportError:
         raise
     except Exception as e:

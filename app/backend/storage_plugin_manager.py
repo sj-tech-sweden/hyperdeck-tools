@@ -9,6 +9,7 @@ import threading
 from typing import Any
 
 from app.backend.paths import data_path, program_path
+from app.backend.utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
 
@@ -206,18 +207,22 @@ def send_file_to_storage(
 
 # --- Transfer Queue ---
 
+QUEUE_FILE = data_path("storage_queue.json")
+# How long to wait before each new attempt. A share or an internet connection is often back soon.
+RETRY_SECONDS = (30, 300)
+
+
 class StorageTransferQueue:
-    """Per-destination async queue for managing storage uploads."""
+    """Uploads to one destination. What is not uploaded yet is kept in a file, for the next start."""
 
     def __init__(self, dest_id: str, max_concurrent: int = 1):
         self.dest_id = dest_id
         self._max_concurrent = max(1, max_concurrent)
         self._semaphore = asyncio.Semaphore(self._max_concurrent)
-        self._pending: list[dict[str, Any]] = []
-        self._active: dict[str, asyncio.Task] = {}
+        self._tasks: set[asyncio.Task] = set()
+        # Each is {"local_path", "remote_name", "state"}, with "pending", "active" or "failed" as state.
+        self._unfinished: list[dict[str, str]] = []
         self._completed: int = 0
-        self._failed: int = 0
-        self._lock = asyncio.Lock()
 
     @property
     def max_concurrent(self) -> int:
@@ -230,72 +235,87 @@ class StorageTransferQueue:
             self._max_concurrent = value
             self._semaphore = asyncio.Semaphore(value)
 
-    def get_status(self) -> dict[str, int]:
+    def _count(self, state: str) -> int:
+        return sum(1 for item in self._unfinished if item["state"] == state)
+
+    def get_status(self) -> dict[str, Any]:
         return {
-            "pending": len(self._pending),
-            "active": len(self._active),
+            "pending": self._count("pending"),
+            "active": self._count("active"),
             "completed": self._completed,
-            "failed": self._failed,
+            "failed": self._count("failed"),
+            "failed_files": [item["remote_name"] for item in self._unfinished if item["state"] == "failed"],
         }
 
-    def reset_counts(self) -> None:
-        self._completed = 0
-        self._failed = 0
+    def unfinished_files(self) -> list[dict[str, str]]:
+        return [{"local_path": i["local_path"], "remote_name": i["remote_name"]} for i in self._unfinished]
 
-    async def queue_transfer(
-        self,
-        storage_type: str,
-        local_path: str,
-        remote_name: str,
-        config: dict[str, Any],
-        deck_state_cache: dict | None = None,
-        host: str = "",
-    ) -> None:
-        """Add a transfer to the queue and process it asynchronously."""
-        task_info = {
-            "storage_type": storage_type,
-            "local_path": local_path,
-            "remote_name": remote_name,
-            "config": config,
-        }
-        async with self._lock:
-            self._pending.append(task_info)
+    def queue_transfer(self, local_path: str, remote_name: str) -> None:
+        """Add an upload and start it in the background."""
+        item = {"local_path": local_path, "remote_name": remote_name, "state": "pending"}
+        self._unfinished.append(item)
+        self._start(item)
 
-        asyncio.create_task(
-            self._process_next(task_info, deck_state_cache, host)
+    def retry_failed(self) -> int:
+        """Try the failed uploads again. Returns how many there were."""
+        failed = [item for item in self._unfinished if item["state"] == "failed"]
+        for item in failed:
+            self._start(item)
+        return len(failed)
+
+    def _start(self, item: dict[str, str]) -> None:
+        item["state"] = "pending"
+        _save_queues()
+        # The event loop only keeps weak references to tasks, so hold on to them here.
+        task = asyncio.create_task(self._upload(item))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _upload(self, item: dict[str, str]) -> None:
+        for wait in (0, *RETRY_SECONDS):
+            await asyncio.sleep(wait)
+            async with self._semaphore:
+                item["state"] = "active"
+                uploaded = await asyncio.to_thread(self._send, item)
+                item["state"] = "pending"
+            if uploaded:
+                self._unfinished.remove(item)
+                self._completed += 1
+                _save_queues()
+                return
+        item["state"] = "failed"
+
+    def _send(self, item: dict[str, str]) -> bool:
+        # Read the settings each time, because a failed upload is often followed by a new password.
+        dest = next((d for d in load_storage_destinations() if d.get("id") == self.dest_id), None)
+        if not dest:
+            return False
+        return send_file_to_storage(
+            dest.get("plugin_type", ""), item["local_path"], item["remote_name"], dest.get("config", {})
         )
 
-    async def _process_next(
-        self,
-        task_info: dict[str, Any],
-        deck_state_cache: dict | None,
-        host: str,
-    ) -> None:
-        async with self._semaphore:
-            async with self._lock:
-                if task_info in self._pending:
-                    self._pending.remove(task_info)
-                self._active[task_info["remote_name"]] = asyncio.current_task()
 
-            try:
-                success = await asyncio.to_thread(
-                    send_file_to_storage,
-                    task_info["storage_type"],
-                    task_info["local_path"],
-                    task_info["remote_name"],
-                    task_info["config"],
+def _save_queues() -> None:
+    waiting = {dest_id: files for dest_id, q in _queue_registry.items() if (files := q.unfinished_files())}
+    try:
+        atomic_json_write(QUEUE_FILE, waiting)
+    except OSError as exc:
+        logger.warning("Could not save the upload queue: %s", exc)
+
+
+def resume_unfinished_uploads() -> None:
+    """Continue with the uploads that were waiting when the program stopped."""
+    try:
+        with open(QUEUE_FILE, encoding="utf-8") as f:
+            waiting = json.load(f)
+    except (OSError, ValueError):
+        return
+    for dest in load_storage_destinations():
+        for item in waiting.get(dest.get("id"), []):
+            if os.path.exists(item["local_path"]):
+                get_or_create_queue(dest["id"], dest.get("max_concurrent", 1)).queue_transfer(
+                    item["local_path"], item["remote_name"]
                 )
-                async with self._lock:
-                    if success:
-                        self._completed += 1
-                    else:
-                        self._failed += 1
-            except Exception:
-                async with self._lock:
-                    self._failed += 1
-            finally:
-                async with self._lock:
-                    self._active.pop(task_info["remote_name"], None)
 
 
 # Global queue registry: dest_id -> StorageTransferQueue
@@ -311,7 +331,7 @@ def get_or_create_queue(dest_id: str, max_concurrent: int = 1) -> StorageTransfe
     return queue
 
 
-def get_all_queue_status() -> dict[str, dict[str, int]]:
+def get_all_queue_status() -> dict[str, dict[str, Any]]:
     """Return status of all queues."""
     return {dest_id: queue.get_status() for dest_id, queue in _queue_registry.items()}
 
