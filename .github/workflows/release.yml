@@ -5,11 +5,11 @@ name: Release
 # Release + `v*` tag. The actual Docker image and standalone binaries are built
 # by `.github/workflows/build.yml`, which runs when the release is published.
 #
-# NOTE: the repository's workflow token (GITHUB_TOKEN) is locked to read-only
-# ("Read repository contents and packages permissions"), so it cannot create
-# pull requests or push to GHCR. A Personal Access Token with `repo` (for the
-# release PR + GitHub Release) and `write:packages` (for GHCR) scopes must be
-# stored as the `RELEASE_PLEASE_TOKEN` secret and is used for all write actions.
+# NOTE: a Personal Access Token is stored as the `RELEASE_PLEASE_TOKEN` secret.
+# With the built-in token (GITHUB_TOKEN), release-please could not open the
+# release PR here, and a release it published would not start build.yml. The token
+# needs write access to contents and pull requests (`repo` on a classic token).
+# It needs no packages permission: build.yml pushes the image with GITHUB_TOKEN.
 
 on:
   push:

@@ -11,6 +11,7 @@ Setup:
 
 import logging
 import os
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -44,18 +45,26 @@ def _validate_config(config: dict) -> str | None:
     return None
 
 
+def _create_folder(config: dict, auth: tuple[str, str]) -> None:
+    """Create the folder and the ones above it. The server refuses to do that in one step."""
+    import requests
+
+    parts = [part for part in config.get("folder", "/HyperDeck").strip().split("/") if part]
+    for depth in range(1, len(parts) + 1):
+        url = _get_webdav_url({**config, "folder": "/".join(parts[:depth])})
+        resp = requests.request("MKCOL", url, auth=auth, timeout=15)
+        if resp.status_code not in (201, 405):  # 405 means that it exists.
+            logger.warning("Nextcloud MKCOL returned %d for %s", resp.status_code, url)
+
+
 def _get_webdav_url(config: dict, remote_name: str = "") -> str:
     """Build the WebDAV URL for a file."""
     server_url = config.get("server_url", "").strip().rstrip("/")
     username = config.get("username", "")
-    folder = config.get("folder", "/HyperDeck").strip().rstrip("/")
+    folder = config.get("folder", "/HyperDeck").strip().strip("/")
 
-    base = f"{server_url}/remote.php/dav/files/{username}"
-    if folder:
-        base = f"{base}{folder}"
-    if remote_name:
-        base = f"{base}/{remote_name}"
-    return base
+    parts = [username, *folder.split("/"), *remote_name.split("/")]
+    return f"{server_url}/remote.php/dav/files/" + "/".join(quote(part) for part in parts if part)
 
 
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
@@ -78,20 +87,9 @@ def send_file(local_path: str, remote_name: str, config: dict) -> bool:
 
     username = config.get("username", "")
     password = config.get("password", "")
-    folder = config.get("folder", "/HyperDeck").strip().rstrip("/")
 
     try:
-        if folder:
-            folder_url = _get_webdav_url(config)
-            resp = requests.request(
-                "MKCOL",
-                folder_url,
-                auth=(username, password),
-                timeout=15,
-            )
-            if resp.status_code not in (201, 405):
-                logger.warning("Nextcloud MKCOL returned %d for %s", resp.status_code, folder_url)
-
+        _create_folder(config, (username, password))
         url = _get_webdav_url(config, remote_name)
         file_size = os.path.getsize(local_path)
         logger.info("Nextcloud upload: %s -> %s (%d bytes)", os.path.basename(local_path), url, file_size)
@@ -192,7 +190,7 @@ def test_connection(config: dict) -> dict:
     username = config.get("username", "")
     password = config.get("password", "")
 
-    webdav_root = f"{server_url}/remote.php/dav/files/{username}"
+    webdav_root = _get_webdav_url({**config, "folder": ""})
 
     try:
         resp = requests.request(
@@ -211,7 +209,7 @@ def test_connection(config: dict) -> dict:
                 "ok": False,
                 "message": (
                     "Authentication failed (401). "
-                    "Make sure you are using an **app password**, not your regular login password. "
+                    "Make sure you are using an app password, not your regular login password. "
                     "Create one at: Settings > Security > App passwords"
                 ),
             }

@@ -1,4 +1,6 @@
 
+import pytest
+
 from app.backend.plugins.metadata.csv_schedule_uploader import _build_start_time as csv_build_start_time
 from app.backend.plugins.metadata.csv_schedule_uploader import _norm_header as csv_norm_header
 from app.backend.plugins.metadata.csv_schedule_uploader import scrape as csv_scrape
@@ -65,6 +67,16 @@ class TestCsvScrape:
         csv_file.write_text("", encoding="utf-8")
         result = csv_scrape(str(csv_file))
         assert result == []
+
+    @pytest.mark.parametrize("separator", [",", ";", "\t"])
+    @pytest.mark.parametrize("encoding", ["utf-8-sig", "cp1252"])
+    def test_files_saved_by_excel(self, tmp_path, separator, encoding):
+        csv_file = tmp_path / "excel.csv"
+        rows = [["Date", "Time", "Title", "Stage"], ["2026-07-15", "9:00:00", "Bön och lovsång", "Tältet"]]
+        csv_file.write_text("\r\n".join(separator.join(row) for row in rows), encoding=encoding)
+        [item] = csv_scrape(str(csv_file))
+        assert (item["start_time"], item["planned_title"]) == ("2026-07-15 9:00", "Bön och lovsång")
+        assert item["stage"] == "Tältet"
 
     def test_auto_generates_id(self, tmp_path):
         csv_file = tmp_path / "test.csv"

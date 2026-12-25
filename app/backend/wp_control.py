@@ -2,7 +2,7 @@
 
 The Web Presenter Ethernet Control Protocol uses a text-based, section-oriented
 command format over TCP. Commands are section headers followed by key-value pairs,
-terminated by an empty line. Responses include an ACK/NAK byte followed by data lines.
+terminated by an empty line. The device answers ACK or NACK, followed by data lines.
 """
 
 import asyncio
@@ -17,6 +17,44 @@ COMMAND_TIMEOUT = 5.0
 def _sanitize_wp_value(value: str) -> str:
     """Strip CRLF sequences from values to prevent TCP command injection."""
     return str(value).replace("\r", "").replace("\n", "")
+
+
+def _response_status(response: str) -> str:
+    """Return "ACK", "NACK" or, when the device has not answered yet, an empty string."""
+    for line in response.splitlines():
+        status = {"\x06": "ACK", "\x15": "NACK", "NAK": "NACK"}.get(line.strip(), line.strip())
+        if status in ("ACK", "NACK"):
+            return status
+    return ""
+
+
+def _is_complete(response: str, command: str) -> bool:
+    """Whether the whole answer has arrived. The device may send it in several pieces."""
+    status = _response_status(response)
+    lines = command.strip().splitlines()
+    if status != "ACK" or len(lines) > 1:
+        return bool(status)
+    # A question is answered by a block with the same header, and a blank line ends every block.
+    received = [line.strip() for line in response.split("\n")]
+    header = lines[0].strip()
+    return header in received and "" in received[received.index(header) : -1]
+
+
+async def _read_response(reader: asyncio.StreamReader, command: str, timeout: float) -> str:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    raw = b""
+    while not _is_complete(raw.decode("utf-8", errors="replace"), command):
+        try:
+            chunk = await asyncio.wait_for(reader.read(8192), timeout=max(0.0, deadline - loop.time()))
+        except asyncio.TimeoutError:
+            if not raw.strip():
+                raise
+            break
+        if not chunk:
+            break
+        raw += chunk
+    return raw.decode("utf-8", errors="replace")
 
 
 async def send_wp_command(
@@ -38,14 +76,9 @@ async def send_wp_command(
         timeout=timeout,
     )
     try:
-        # Read and discard the protocol preamble
+        # Read and discard the state dump that every connection starts with.
         try:
-            await asyncio.wait_for(
-                reader.readuntil(b"END PRELUDE:"),
-                timeout=timeout,
-            )
-            # Consume trailing \r\n after END PRELUDE:
-            await asyncio.wait_for(reader.read(2), timeout=1.0)
+            await asyncio.wait_for(reader.readuntil(b"END PRELUDE:"), timeout=timeout)
         except asyncio.TimeoutError:
             pass
 
@@ -58,9 +91,7 @@ async def send_wp_command(
         writer.write(payload.encode("utf-8"))
         await writer.drain()
 
-        # Read response
-        raw = await asyncio.wait_for(reader.read(8192), timeout=timeout)
-        return raw.decode("utf-8", errors="replace")
+        return await _read_response(reader, command, timeout)
     finally:
         writer.close()
         await writer.wait_closed()
@@ -77,8 +108,8 @@ def parse_wp_response(response: str) -> dict[str, str]:
         line = line.strip()
         if not line:
             continue
-        # Filter ACK (0x06) and NAK (0x15) bytes
-        if line in ("\x06", "\x15", "ACK", "NAK"):
+        # Filter the answer to the command itself
+        if line in ("\x06", "\x15", "ACK", "NACK", "NAK"):
             continue
         if ":" in line:
             key, _, value = line.partition(":")
@@ -92,8 +123,8 @@ def parse_wp_response(response: str) -> dict[str, str]:
 
 
 def is_wp_success(response: str) -> bool:
-    """Check if a response indicates success (ACK present)."""
-    return "ACK" in response or "\x06" in response
+    """Whether the device accepted the command. It answers NACK when it did not."""
+    return _response_status(response) == "ACK"
 
 
 # Every state in which the device is on air or trying to be. Changing settings in
@@ -144,7 +175,7 @@ async def set_wp_block(
     port: int | None = None,
 ) -> bool:
     """Set key/value pairs within a protocol block and return success."""
-    lines = [header.rstrip(":")]
+    lines = [header]
     for key, value in settings.items():
         safe_key = _sanitize_wp_value(str(key)).replace(":", "")
         safe_value = _sanitize_wp_value(str(value))
@@ -247,6 +278,29 @@ async def set_stream_settings(
     command = "\r\n".join(lines)
     raw = await send_wp_command(host, command, port=port)
     return is_wp_success(raw)
+
+
+# Settings that the device repeats exactly as they were sent when it accepts them.
+_CONFIRMED_SETTINGS = ("Video Mode", "Current Platform", "Current Quality Level", "Current URL")
+
+
+async def find_ignored_settings(host: str, settings: dict[str, str], port: int | None = None) -> list[str]:
+    """Return which of the settings just sent the device did not take over.
+
+    A Web Presenter answers ACK also when it ignores a value that it does not know.
+    """
+    try:
+        current = await get_stream_settings(host, port=port)
+    except Exception:
+        return []
+
+    def _same(sent: str, stored: str) -> bool:
+        return sent.strip().rstrip("/").lower() == stored.strip().rstrip("/").lower()
+
+    return [
+        key for key in _CONFIRMED_SETTINGS
+        if settings.get(key) and current.get(key) and not _same(str(settings[key]), current[key])
+    ]
 
 
 async def reboot_device(host: str, port: int | None = None) -> bool:

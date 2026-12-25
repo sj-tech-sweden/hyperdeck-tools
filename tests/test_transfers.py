@@ -25,7 +25,7 @@ class FakeFtp:
         pass
 
     def voidcmd(self, cmd):
-        pass
+        self.binary = cmd == "TYPE I"
 
     def cwd(self, path):
         pass
@@ -37,10 +37,11 @@ class FakeFtp:
         pass
 
     def nlst(self):
+        self.binary = False  # as ftplib does
         return list(self.clips)
 
     def size(self, name):
-        if not self.reports_size:
+        if not self.reports_size or not self.binary:
             raise ftplib.error_perm("550 SIZE not supported")
         return len(self.clips[name])
 
@@ -141,40 +142,44 @@ def test_two_decks_cannot_claim_the_same_name(dirs):
     cd.release_filename("Show.mov")
 
 
+def test_list_of_recordings_has_sizes(ftp):
+    assert cd._list_recordings_from_ftp_sync("deck", "1") == [{"name": "clip.mov", "size": 1000, "modified": ""}]
+
+
 # --- Which clip was recorded? ---
 
 
 def _find(before):
-    return cd._find_recorded_clip_sync("deck", "1", before)
+    return cd._find_recorded_clips_sync("deck", "1", before)
 
 
 def test_finds_new_clip_even_when_it_sorts_first(ftp):
     before = {"Zulu_0001.mov": 5}
     ftp.clips = {"Zulu_0001.mov": b"12345", "Alpha_0002.mov": b"123"}
-    assert _find(before) == ("Alpha_0002.mov", True)
+    assert _find(before) == (["Alpha_0002.mov"], True)
 
 
 def test_finds_clip_that_was_already_listed_but_grew(ftp):
     before = {"Zulu.mov": 5, "Alpha.mov": 0}
     ftp.clips = {"Zulu.mov": b"12345", "Alpha.mov": b"123"}
-    assert _find(before) == ("Alpha.mov", True)
+    assert _find(before) == (["Alpha.mov"], True)
 
 
 def test_no_new_clip_does_not_pick_an_old_one(ftp):
     ftp.clips = {"Old.mov": b"12345"}
-    assert _find({"Old.mov": 5}) == (None, True)
+    assert _find({"Old.mov": 5}) == ([], True)
 
 
 def test_without_a_first_listing_uses_modification_time(ftp):
     ftp.clips = {"Zulu.mov": b"1", "Alpha.mov": b"1"}
     ftp.modified = {"Zulu.mov": "20260101120000", "Alpha.mov": "20260102120000"}
-    assert _find(None) == ("Alpha.mov", False)
+    assert _find(None) == (["Alpha.mov"], False)
 
 
 def test_without_times_uses_clip_number(ftp):
     ftp.reports_size = False
     ftp.clips = {"Clip_9.mov": b"1", "Clip_10.mov": b"1"}
-    assert _find(None) == ("Clip_10.mov", False)
+    assert _find(None) == (["Clip_10.mov"], False)
 
 
 # --- Recording to finished transfer ---
@@ -248,3 +253,53 @@ def test_polling_transfers_the_recorded_clip(ftp, deck_state, dirs, monkeypatch)
         assert f.read() == b"new"
     assert deck_state["deck"]["transfer_error"] == ""
     assert deck_state["deck"]["is_transferring"] is False
+
+
+# --- Stopped and started again, or going on in the other slot ---
+
+
+def test_clip_that_still_grows_is_left_out(ftp, monkeypatch):
+    before = {"Old.mov": 1}
+    ftp.clips = {"Old.mov": b"1", "Done.mov": b"123", "Now.mov": b"1"}
+    monkeypatch.setattr(cd.time, "sleep", lambda s: ftp.clips.update({"Now.mov": ftp.clips["Now.mov"] + b"+"}))
+    assert _find(before) == (["Done.mov"], True)
+    del ftp.clips["Done.mov"]
+    assert _find(before) == ([], True)
+
+
+def test_newest_clip_is_left_out_when_the_deck_records_without_showing_growth(ftp):
+    ftp.clips = {"Clip_1.mov": b"1", "Clip_2.mov": b"2"}
+    assert cd._find_recorded_clips_sync("deck", "1", {}, lambda: True) == (["Clip_1.mov"], True)
+
+
+def test_every_clip_since_the_start_is_copied(ftp, deck_state, dirs):
+    ftp.clips = {"Clip_1.mov": b"one", "Clip_2.mov": b"two"}
+    _stop(dirs[:1], {})
+    contents = []
+    for name in sorted(os.listdir(dirs[0]), key=len):
+        with open(os.path.join(dirs[0], name), "rb") as f:
+            contents.append(f.read())
+    assert contents == [b"one", b"two"]
+
+
+def test_recording_that_goes_on_in_the_other_slot_is_copied_from_both(ftp, deck_state, dirs, monkeypatch):
+    slots = iter(["1", "2", "2"])
+    replies = iter(["record", "record", "stopped"])
+    copied = []
+
+    async def _transport(host, command, port=9993, timeout=5.0):
+        return f"208 transport info:\r\nstatus: {next(replies)}\r\nslot id: {next(slots)}\r\n"
+
+    async def _transfer(deck_name, host, slot_id, *args):
+        copied.append(slot_id)
+
+    monkeypatch.setattr(cd, "send_hyperdeck_command", _transport)
+    monkeypatch.setattr(cd, "_transfer_recorded_clips", _transfer)
+
+    async def _session():
+        for _ in range(3):
+            await cd._poll_single_deck("D", "deck", {"hyperdecks": {"D": "deck"}, "destinations": dirs})
+            await asyncio.wait(cd._background_tasks)
+
+    asyncio.run(_session())
+    assert copied == ["1", "2"]

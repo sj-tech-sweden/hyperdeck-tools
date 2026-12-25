@@ -9,6 +9,7 @@ import shutil
 import string
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +34,8 @@ _background_tasks: set[asyncio.Task] = set()
 
 VIDEO_EXTENSIONS = (".mov", ".mp4", ".mxf")
 PARTIAL_SUFFIX = ".part"
+# How long to wait between two listings, to see which clips are still being written.
+GROWTH_CHECK_SECONDS = 1.0
 
 # Local names claimed by running transfers. A download is only visible under its
 # final name once complete, so two decks stopping together must not pick the same.
@@ -154,10 +157,12 @@ def generate_target_filename(
     original_base: str = "",
     slot_id: str = "1",
     started_at: datetime.datetime | None = None,
+    title: str | None = None,
 ) -> str:
+    """Name a recording. Without *title* it gets the title of the active event."""
     now = started_at or datetime.datetime.now()
     safe_deck_name = _filename_safe(deck_name)
-    title_context = get_live_event_title()
+    title_context = get_live_event_title() if title is None else title
 
     # Smart fallback: no event context -> timestamp + deck.
     if not title_context:
@@ -266,6 +271,13 @@ def _close_ftp(ftp: ftplib.FTP | None) -> None:
         ftp.close()
 
 
+def _list_names(ftp: ftplib.FTP) -> list[str]:
+    names = ftp.nlst()
+    # Listing switched to text mode, in which many servers do not answer SIZE.
+    ftp.voidcmd("TYPE I")
+    return names
+
+
 def _snapshot_clips_sync(host: str, slot_id: str) -> dict[str, int | None] | None:
     """Return {clip name: size} for a slot, or None when it could not be listed.
 
@@ -275,7 +287,7 @@ def _snapshot_clips_sync(host: str, slot_id: str) -> dict[str, int | None] | Non
     try:
         ftp = _open_deck_ftp(host, slot_id, timeout=12)
         clips: dict[str, int | None] = {}
-        for raw_name in ftp.nlst():
+        for raw_name in _list_names(ftp):
             name = os.path.basename(str(raw_name))
             if not name.lower().endswith(VIDEO_EXTENSIONS):
                 continue
@@ -321,28 +333,34 @@ def _changed_clips(before: dict[str, int | None], after: dict[str, int | None]) 
     ]
 
 
-def _find_recorded_clip_sync(host: str, slot_id: str, before: dict[str, int | None] | None) -> tuple[str | None, bool]:
-    """Find the clip that was just recorded. Returns (name, is_certain).
+def _find_recorded_clips_sync(
+    host: str, slot_id: str, before: dict[str, int | None] | None, is_recording: Callable[[], bool] = lambda: False
+) -> tuple[list[str], bool]:
+    """Find the clips that were recorded since *before*. Returns (names, is_certain).
 
     *before* is the listing taken when recording started. Without a usable one
-    the newest clip is the best guess, which is reported as not certain.
+    the newest clip is the best guess, which is reported as not certain. A clip
+    that is still being written is left out: the deck may be recording again.
     """
+    first = _snapshot_clips_sync(host, slot_id)
+    if not first:
+        return [], False
+    time.sleep(GROWTH_CHECK_SECONDS)
     after = _snapshot_clips_sync(host, slot_id)
     if not after:
-        return None, False
+        return [], False
+    growing = set(_changed_clips(first, after))
+    finished = {name: size for name, size in after.items() if name not in growing}
+    changed = list(finished) if before is None else [n for n in _changed_clips(before, after) if n in finished]
+    if is_recording() and not growing and len(changed) > 1:
+        # The deck does not show which clip grows. The newest one is being recorded.
+        changed.remove(_newest_clip_sync(host, slot_id, changed))
+    sizes_known = before is not None and all(size is not None for size in [*before.values(), *after.values()])
+    if before is not None and (changed or sizes_known):
+        return sorted(changed, key=_natural_key), True
     if before is not None:
-        changed = _changed_clips(before, after)
-        if changed:
-            clip = _newest_clip_sync(host, slot_id, changed)
-            if len(changed) > 1:
-                logger.warning(
-                    "%s slot %s has %d new clips %s; transferring only %s",
-                    host, slot_id, len(changed), changed, clip,
-                )
-            return clip, True
-        if all(size is not None for size in [*before.values(), *after.values()]):
-            return None, True
-    return _newest_clip_sync(host, slot_id, list(after)), False
+        changed = list(finished)
+    return ([_newest_clip_sync(host, slot_id, changed)] if changed else []), False
 
 
 @dataclass
@@ -536,7 +554,7 @@ def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, An
     def _collect_from_current_dir(ftp: ftplib.FTP) -> None:
         names: list[str] = []
         try:
-            names = ftp.nlst()
+            names = _list_names(ftp)
         except Exception:
             names = []
 
@@ -586,25 +604,6 @@ async def list_recordings_from_deck(host: str, slot_id: str = "1") -> list[dict[
     return await asyncio.to_thread(_list_recordings_from_ftp_sync, host, slot_id)
 
 
-async def transfer_recording_from_deck(
-    host: str,
-    slot_id: str,
-    remote_filename: str,
-    local_filename: str,
-    destinations: list[str],
-    progress_callback=None,
-) -> TransferResult:
-    return await asyncio.to_thread(
-        _download_and_distribute_sync,
-        host,
-        slot_id,
-        remote_filename,
-        local_filename,
-        destinations,
-        progress_callback,
-    )
-
-
 def _upload_playback_file_to_deck_sync(host: str, slot_id: str, filename: str, file_path: str) -> dict[str, Any]:
     target_slot = str(slot_id or "1").strip() or "1"
     clean_name = os.path.basename(str(filename or "").strip())
@@ -647,11 +646,12 @@ async def _trigger_transfer_for_stop(
     started_at: datetime.datetime,
     config: dict[str, Any],
     clips_before: dict[str, int | None] | None = None,
+    title: str | None = None,
 ) -> None:
     """Transfer the clip that was just recorded, and always leave a final state."""
     runtime = _runtime_state.setdefault(host, {})
     try:
-        await _transfer_recorded_clip(deck_name, host, slot_id, started_at, config, clips_before)
+        await _transfer_recorded_clips(deck_name, host, slot_id, started_at, config, clips_before, title)
     except Exception as exc:
         logger.exception("Transfer from %s failed", host)
         _finish_transfer(host, "Transfer Failed", f"Transfer failed: {exc}")
@@ -674,26 +674,31 @@ def _finish_transfer(host: str, status: str, error: str = "") -> None:
         global_deck_state_cache[host] = state
 
 
-async def _transfer_recorded_clip(
+async def _transfer_recorded_clips(
     deck_name: str,
     host: str,
     slot_id: str,
     started_at: datetime.datetime,
     config: dict[str, Any],
     clips_before: dict[str, int | None] | None,
+    title: str | None = None,
 ) -> None:
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         _finish_transfer(host, "Not Copied", "The recording was not copied, because no destination folder is set.")
         return
 
-    latest_file = None
+    runtime = _runtime_state.setdefault(host, {})
+    clips: list[str] = []
+    certain = False
     for attempt in range(6):
         await asyncio.sleep(1.2 if attempt == 0 else 1.5)
-        latest_file, certain = await asyncio.to_thread(_find_recorded_clip_sync, host, slot_id, clips_before)
-        if latest_file:
+        clips, certain = await asyncio.to_thread(
+            _find_recorded_clips_sync, host, slot_id, clips_before, lambda: bool(runtime.get("was_recording"))
+        )
+        if clips:
             break
-    if not latest_file:
+    if not clips:
         _finish_transfer(
             host,
             "Transfer Failed (No Clip Found)",
@@ -701,28 +706,35 @@ async def _transfer_recorded_clip(
         )
         return
     if not certain:
-        logger.warning("Could not compare clips on %s; assuming %s is the new recording", host, latest_file)
+        logger.warning("Could not compare clips on %s; assuming %s is the new recording", host, clips[0])
 
-    original_base, ext = os.path.splitext(latest_file)
     stage = _resolve_deck_stage(config, deck_name)
     template = str(config.get("filename_template") or "{year}{month}{day}_{planned_title}{ext}")
-    local_filename = generate_target_filename(
-        deck_name=deck_name,
-        template=template,
-        stage=stage,
-        ext=ext,
-        original_base=original_base,
-        slot_id=slot_id,
-        started_at=started_at,
-    )
-    local_filename = reserve_filename(destinations, local_filename)
-    try:
-        await _run_recorded_clip_transfer(deck_name, host, slot_id, latest_file, local_filename, destinations, config)
-    finally:
-        release_filename(local_filename)
+    errors = []
+    # There can be more than one, when the deck was stopped and started between two polls.
+    for clip in clips:
+        original_base, ext = os.path.splitext(clip)
+        local_filename = reserve_filename(destinations, generate_target_filename(
+            deck_name=deck_name,
+            template=template,
+            stage=stage,
+            ext=ext,
+            original_base=original_base,
+            slot_id=slot_id,
+            started_at=started_at,
+            title=title,
+        ))
+        try:
+            result = await run_transfer(deck_name, host, slot_id, clip, local_filename, destinations, config)
+        finally:
+            release_filename(local_filename)
+        if not result.ok:
+            errors.append(f"{clip}: {result.error_summary()}")
+    if errors and len(clips) > 1:
+        _finish_transfer(host, "Transfer Incomplete", " ".join(errors))
 
 
-async def _run_recorded_clip_transfer(
+async def run_transfer(
     deck_name: str,
     host: str,
     slot_id: str,
@@ -730,7 +742,8 @@ async def _run_recorded_clip_transfer(
     local_filename: str,
     destinations: list[str],
     config: dict[str, Any],
-) -> None:
+) -> TransferResult:
+    """Copy one clip to all destinations and storages, and show the progress on the card."""
     runtime = _runtime_state.setdefault(host, {})
     runtime["is_transferring"] = True
     runtime["transfer_progress"] = 0
@@ -791,14 +804,11 @@ async def _run_recorded_clip_transfer(
         _finish_transfer(host, status, result.error_summary())
         log_transfer_failed(host, slot_id, latest_file, result.completed)
     if result.completed:
-        await _distribute_to_storage_destinations(local_filename, config, host)
+        _distribute_to_storage_destinations(local_filename, config)
+    return result
 
 
-async def _distribute_to_storage_destinations(
-    local_filename: str,
-    config: dict[str, Any],
-    host: str = "",
-) -> None:
+def _distribute_to_storage_destinations(local_filename: str, config: dict[str, Any]) -> None:
     """Queue file transfers to all enabled storage destinations."""
     from app.backend.storage_plugin_manager import (
         get_enabled_storage_destinations,
@@ -824,24 +834,11 @@ async def _distribute_to_storage_destinations(
         return
 
     for dest in storage_dests:
-        dest_id = dest.get("id", "")
-        plugin_type = dest.get("plugin_type", "")
-        dest_config = dest.get("config", {})
-        max_concurrent = dest.get("max_concurrent", 1)
-
-        if not dest_id or not plugin_type:
+        if not dest.get("id") or not dest.get("plugin_type"):
             continue
-
-        queue = get_or_create_queue(dest_id, max_concurrent)
-        await queue.queue_transfer(
-            storage_type=plugin_type,
-            local_path=local_path,
-            # Not every storage service creates folders, so keep them as part of the name.
-            remote_name=local_filename.replace("/", "_"),
-            config=dest_config,
-            deck_state_cache=global_deck_state_cache,
-            host=host,
-        )
+        # Not every storage service creates folders, so keep them as part of the name.
+        remote_name = local_filename.replace("/", "_")
+        get_or_create_queue(dest["id"], dest.get("max_concurrent", 1)).queue_transfer(local_path, remote_name)
 
 
 def _start_background(coro) -> asyncio.Task:
@@ -862,6 +859,40 @@ def _take_clip_snapshot(runtime: dict[str, Any], slot_id: str) -> dict[str, int 
     if snapshot_slot != slot_id or not task.done() or task.cancelled() or task.exception():
         return None
     return task.result()
+
+
+def _event_at_start(config: dict[str, Any], deck_name: str) -> dict[str, Any]:
+    from app.backend import server
+
+    return {"event": server.event_for_deck(config, deck_name), "active": server.load_active_event()}
+
+
+def _title_at_stop(config: dict[str, Any], deck_name: str, runtime: dict[str, Any]) -> str:
+    """Return the title for the recording that just ended.
+
+    It keeps the event that it started with, because the next one may be due by now.
+    An event that someone has chosen by hand in the meantime wins.
+    """
+    from app.backend import server
+
+    start = runtime.get("recording_event") or {}
+    event = start.get("event") or {}
+    active = server.load_active_event()
+    by_hand = isinstance(active.get("chosen_over"), list) or not config.get("schedule_auto_mode", True)
+    if not event or (by_hand and active.get("id") != start["active"].get("id")):
+        event = server.event_for_deck(config, deck_name)
+    # Follow a title that was corrected during the recording.
+    event = next((item for item in server.load_schedule() if item.get("id") == event.get("id")), event)
+    return str(event.get("planned_title") or "").strip()
+
+
+def _refresh_active_event(config: dict[str, Any]) -> None:
+    from app.backend import server
+
+    try:
+        server.refresh_active_event(config)
+    except Exception:
+        logger.exception("Could not update the active event")
 
 
 async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -> None:
@@ -899,17 +930,31 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
 
             is_recording = raw.startswith("record")
             was_recording = bool(runtime.get("was_recording"))
+
+            def _start_snapshot() -> None:
+                snapshot = _start_background(asyncio.to_thread(_snapshot_clips_sync, host, slot_id))
+                runtime["clip_snapshot"] = (slot_id, snapshot)
+
             if is_recording and not was_recording:
                 runtime["record_started_at"] = datetime.datetime.now()
                 runtime["transfer_progress"] = 0
                 runtime["transfer_error"] = ""
-                snapshot = _start_background(asyncio.to_thread(_snapshot_clips_sync, host, slot_id))
-                runtime["clip_snapshot"] = (slot_id, snapshot)
+                runtime["recording_event"] = _event_at_start(config, deck_name)
+                _start_snapshot()
+            elif is_recording and slot_id != (runtime.get("clip_snapshot") or (slot_id,))[0]:
+                # The card was full and the deck went on in the other slot.
+                full_slot = runtime["clip_snapshot"][0]
+                _start_background(_trigger_transfer_for_stop(
+                    deck_name, host, full_slot, runtime.get("record_started_at") or datetime.datetime.now(), config,
+                    _take_clip_snapshot(runtime, full_slot), _title_at_stop(config, deck_name, runtime),
+                ))
+                _start_snapshot()
             if (not is_recording) and was_recording and (raw in {"stopped", "preview"} or raw.startswith("stop")):
                 started_at = runtime.get("record_started_at") or datetime.datetime.now()
                 clips_before = _take_clip_snapshot(runtime, slot_id)
+                title = _title_at_stop(config, deck_name, runtime)
                 _start_background(
-                    _trigger_transfer_for_stop(deck_name, host, slot_id, started_at, config, clips_before)
+                    _trigger_transfer_for_stop(deck_name, host, slot_id, started_at, config, clips_before, title)
                 )
             runtime["was_recording"] = is_recording
         else:
@@ -956,6 +1001,8 @@ async def _monitor_loop() -> None:
         config = _load_runtime_config()
         decks = config.get("hyperdecks", {}) if isinstance(config, dict) else {}
         if isinstance(decks, dict) and decks:
+            # Also when no page is open, because recordings can be started on the deck itself.
+            _refresh_active_event(config)
             hosts = {str(name): parse_deck_host_port(value)[0] for name, value in decks.items()}
             await asyncio.gather(
                 *[_poll_single_deck(name, host, config) for name, host in hosts.items()],

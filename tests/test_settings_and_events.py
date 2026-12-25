@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,7 +61,7 @@ def test_unreachable_deck_is_not_an_empty_list(client, monkeypatch):
 
 def test_no_destination_ends_with_a_message(monkeypatch):
     monkeypatch.setattr(cd, "global_deck_state_cache", {"deck": {"is_transferring": True}})
-    asyncio.run(cd._transfer_recorded_clip("D", "deck", "1", None, {"destinations": []}, {}))
+    asyncio.run(cd._transfer_recorded_clips("D", "deck", "1", None, {"destinations": []}, {}))
     state = cd.global_deck_state_cache["deck"]
     assert state["is_transferring"] is False
     assert "no destination folder" in state["transfer_error"]
@@ -186,3 +187,78 @@ def test_copies_go_into_subfolders_of_every_destination(tmp_path):
     source.write_bytes(b"x")
     cd._copy_verified(str(source), str(dests[1]), "day/clip.mov")
     assert os.path.getsize(dests[1] / "day" / "clip.mov") == 1
+
+
+def test_custom_address_selects_the_custom_platform():
+    for platform in ("", "Custom"):
+        event = {"platform": platform, "primary_url": "rtmp://a/live", "primary_key": "KEY"}
+        settings = build_wp_device_settings({"role": "primary"}, event)
+        assert list(settings.items()) == [
+            ("Current Platform", "Custom URL H.264"), ("Current Server", "Custom"),
+            ("Current URL", "rtmp://a/live"), ("Stream Key", "KEY"),
+        ]
+        assert build_wp_device_settings({"role": "backup"}, event) == {}
+
+
+def test_event_without_stream_settings_sends_nothing():
+    assert build_wp_device_settings({"role": "primary"}, {"protocol": "rtmp", "platform": ""}) == {}
+
+
+# --- Which event does a recording belong to? ---
+
+
+@pytest.fixture()
+def two_stages(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "SCHEDULE_FILE", str(tmp_path / "schedule.json"))
+    monkeypatch.setattr(server, "ACTIVE_EVENT_FILE", str(tmp_path / "active.json"))
+    now = datetime.now()
+    server.save_schedule([
+        {"id": "a", "planned_title": "Main show", "stage": "Main", "start_time": now.strftime("%Y-%m-%d %H:%M")},
+        {"id": "b", "planned_title": "Youth show", "stage": "Youth",
+         "start_time": (now + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")},
+    ])
+    return {
+        "hyperdecks": {"M": "10.0.0.1", "Y": "10.0.0.2", "E": "10.0.0.3"}, "stage_mode": "per_deck",
+        "deck_stages": {"M": "main", "Y": "Youth", "E": "Empty stage"}, "schedule_auto_mode": True,
+    }
+
+
+def _titles(config):
+    return [server.event_for_deck(config, name).get("planned_title") for name in ("M", "Y", "E")]
+
+
+def test_each_stage_gets_the_title_of_its_own_event(two_stages):
+    server.refresh_active_event(two_stages)
+    assert server.load_active_event()["id"] == "a"
+    assert _titles(two_stages) == ["Main show", "Youth show", None]
+
+
+def test_event_chosen_by_hand_applies_to_its_stage(two_stages):
+    server.save_active_event({"id": "a", "planned_title": "Main show", "chosen_over": ["a", "b"]})
+    assert _titles(two_stages) == ["Main show", "Youth show", None]
+    two_stages["schedule_auto_mode"] = False
+    assert _titles(two_stages) == ["Main show"] * 3
+
+
+def test_recording_keeps_the_event_it_started_with(two_stages):
+    runtime = {"recording_event": cd._event_at_start(two_stages, "M")}
+    schedule = server.load_schedule()
+    schedule[0].update(start_time="2020-01-01 10:00", planned_title="Main show, corrected")
+    schedule[1]["stage"] = "Main"
+    server.save_schedule(schedule)
+    assert server.event_for_deck(two_stages, "M")["id"] == "b"
+    assert cd._title_at_stop(two_stages, "M", runtime) == "Main show, corrected"
+    server.save_active_event({"id": "b", "planned_title": "Youth show", "chosen_over": ["a", "b"]})
+    assert cd._title_at_stop(two_stages, "M", runtime) == "Youth show"
+
+
+def test_new_title_reaches_the_active_event(two_stages):
+    two_stages["schedule_auto_mode"] = False
+    server.save_active_event({"id": "a", "planned_title": "Old title"})
+    server.refresh_active_event(two_stages)
+    assert server.load_active_event()["planned_title"] == "Main show"
+
+
+def test_events_do_not_share_an_id():
+    rows = server.normalize_schedule_payload([{"planned_title": t, "start_time": "10:00"} for t in "ABC"])
+    assert [row["id"] for row in rows] == ["10:00", "10:00_2", "10:00_3"]

@@ -4,8 +4,12 @@ Uploads files to SMB/CIFS shares (Windows file shares, Samba, etc.)
 using the smbprotocol library. No manual mounting required.
 """
 
+import logging
 import os
+import re
 import uuid
+
+logger = logging.getLogger(__name__)
 
 PLUGIN_LABEL = "SMB / CIFS Share"
 PLUGIN_DESCRIPTION = "Upload files to a Windows file share or Samba server"
@@ -68,7 +72,7 @@ def _ensure_directory(tree, path_parts: list[str]) -> None:
 
     current = ""
     for part in path_parts:
-        current = f"{current}/{part}" if current else part
+        current = f"{current}\\{part}" if current else part
         try:
             f = Open(tree, current)
             f.create(
@@ -109,12 +113,10 @@ def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     try:
         conn, session, tree = _get_smb_connection(config)
 
-        subfolder = config.get("subfolder", "").strip()
-        if subfolder:
-            _ensure_directory(tree, subfolder.split("/"))
-            remote_path = f"{subfolder}/{remote_name}"
-        else:
-            remote_path = remote_name
+        folders = [part for part in re.split(r"[\\/]", config.get("subfolder", "").strip()) if part]
+        _ensure_directory(tree, folders)
+        # Windows only accepts backslashes here.
+        remote_path = "\\".join([*folders, remote_name])
 
         with open(local_path, "rb") as local_file:
             f = Open(tree, remote_path)
@@ -138,9 +140,10 @@ def send_file(local_path: str, remote_name: str, config: dict) -> bool:
             f.close()
 
         return True
-    except ImportError as e:
-        raise e
-    except Exception:
+    except ImportError:
+        raise
+    except Exception as e:
+        logger.error("SMB upload of %s failed: %s", remote_name, e)
         return False
     finally:
         if tree:

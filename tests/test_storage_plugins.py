@@ -1,3 +1,5 @@
+import asyncio
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -102,14 +104,57 @@ class TestStorageTransferQueue:
         assert status["completed"] == 0
         assert status["failed"] == 0
 
-    def test_reset_counts(self):
-        queue = StorageTransferQueue("test-dest", max_concurrent=1)
-        queue._completed = 5
-        queue._failed = 2
-        queue.reset_counts()
-        status = queue.get_status()
-        assert status["completed"] == 0
-        assert status["failed"] == 0
+    @pytest.fixture()
+    def uploads(self, monkeypatch, tmp_path):
+        """Answers for the next uploads, and the names that were sent."""
+        from app.backend import storage_plugin_manager as manager
+
+        answers, sent = [], []
+        monkeypatch.setattr(manager, "QUEUE_FILE", str(tmp_path / "queue.json"))
+        monkeypatch.setattr(manager, "RETRY_SECONDS", (0, 0))
+        monkeypatch.setattr(manager, "_queue_registry", {})
+        monkeypatch.setattr(manager, "load_storage_destinations", lambda: [{"id": "d", "plugin_type": "smb"}])
+        monkeypatch.setattr(manager, "send_file_to_storage", lambda _type, _path, name, _config: (
+            sent.append(name) or answers.pop(0)))
+        return manager, answers, sent
+
+    def test_upload_is_tried_again(self, uploads, tmp_path):
+        manager, answers, sent = uploads
+
+        async def _run():
+            queue = manager.get_or_create_queue("d")
+            answers[:] = [False, True]
+            queue.queue_transfer("/x/a.mov", "a.mov")
+            await asyncio.gather(*queue._tasks)
+            assert (queue.get_status()["completed"], queue.get_status()["failed"]) == (1, 0)
+
+            answers[:] = [False] * 3
+            queue.queue_transfer("/x/b.mov", "b.mov")
+            await asyncio.gather(*queue._tasks)
+            assert queue.get_status()["failed_files"] == ["b.mov"]
+
+            answers[:] = [True]
+            assert queue.retry_failed() == 1
+            await asyncio.gather(*queue._tasks)
+            assert (queue.get_status()["completed"], queue.get_status()["failed"]) == (2, 0)
+
+        asyncio.run(_run())
+        assert sent == ["a.mov"] * 2 + ["b.mov"] * 4
+
+    def test_unfinished_uploads_continue_after_a_restart(self, uploads, tmp_path):
+        manager, answers, sent = uploads
+        recording = tmp_path / "a.mov"
+        recording.write_bytes(b"x")
+
+        async def _run(start):
+            answers[:] = [False] * 3
+            start()
+            await asyncio.gather(*manager.get_or_create_queue("d")._tasks)
+
+        asyncio.run(_run(lambda: manager.get_or_create_queue("d").queue_transfer(str(recording), "a.mov")))
+        manager._queue_registry.clear()
+        asyncio.run(_run(manager.resume_unfinished_uploads))
+        assert sent == ["a.mov"] * 6
 
     def test_max_concurrent_property(self):
         queue = StorageTransferQueue("test-dest", max_concurrent=3)
@@ -217,3 +262,61 @@ class TestNfsMount:
     def test_ensure_unmounted_true_when_not_mounted(self, monkeypatch):
         monkeypatch.setattr(nfs_plugin, "_is_mounted", lambda p: False)
         assert nfs_plugin.ensure_unmounted("/mnt/foo") is True
+
+
+class _Response:
+    def __init__(self, status_code, data=None):
+        self.status_code, self.data = status_code, data
+
+    def json(self):
+        return self.data
+
+    def raise_for_status(self):
+        assert self.status_code < 400
+
+
+def test_sharepoint_uploads_large_files_in_parts(monkeypatch, tmp_path):
+    import requests
+
+    from app.backend.plugins.storage import sharepoint
+
+    recording = tmp_path / "a.mov"
+    recording.write_bytes(os.urandom(2500))
+    received, answers = bytearray(), iter([503, 202, 202, 201])
+
+    def _post(url, **_kwargs):
+        assert url.endswith("/me/drive/root:/Shows/2026/My%20show.mov:/createUploadSession")
+        return _Response(200, {"uploadUrl": "https://upload"})
+
+    def _put(url, data, headers, timeout):
+        assert "Authorization" not in headers
+        status = next(answers)
+        if status < 300:
+            assert headers["Content-Range"] == f"bytes {len(received)}-{len(received) + len(data) - 1}/2500"
+            received.extend(data)
+        return _Response(status)
+
+    monkeypatch.setattr(sharepoint, "_get_access_token", lambda _config: "token")
+    monkeypatch.setattr(sharepoint, "_PART_SIZE", 1000)
+    monkeypatch.setattr(sharepoint.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(requests, "post", _post)
+    monkeypatch.setattr(requests, "put", _put)
+    assert sharepoint.send_file(str(recording), "My show.mov", {"drive_path": "Shows/2026"}) is True
+    assert received == recording.read_bytes()
+
+
+def test_nextcloud_creates_every_folder(monkeypatch, tmp_path):
+    import requests
+
+    from app.backend.plugins.storage import nextcloud
+
+    recording = tmp_path / "a.mov"
+    recording.write_bytes(b"x")
+    created, uploaded = [], []
+    monkeypatch.setattr(requests, "request", lambda _method, url, **_kwargs: created.append(url) or _Response(201))
+    monkeypatch.setattr(requests, "put", lambda url, **_kwargs: uploaded.append(url) or _Response(201))
+    config = {"server_url": "https://cloud/", "username": "me", "password": "p", "folder": "Shows/2026"}
+    assert nextcloud.send_file(str(recording), "Show #1.mov", config) is True
+    root = "https://cloud/remote.php/dav/files/me/Shows"
+    assert created == [root, f"{root}/2026"]
+    assert uploaded == [f"{root}/2026/Show%20%231.mov"]

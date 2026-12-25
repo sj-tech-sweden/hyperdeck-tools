@@ -2,8 +2,8 @@
 """Run and supervise both HyperDeck and Web Presenter services.
 
 This is a small, dependency-free supervisor: it keeps both uvicorn processes
-alive, restarts either one if it crashes (with a short backoff), and frees a
-port held by a stale process on startup so you never get stuck on
+alive, restarts either one if it crashes (with a short backoff), and stops
+services left behind by an earlier run, so you never get stuck on
 "port already in use". Send SIGHUP (or `kill -HUP <pid>`) to reload both
 services without a full restart.
 
@@ -44,6 +44,8 @@ def _is_port_in_use(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
             s.settimeout(1)
+            # Otherwise a restart fails while old connections are still closing.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind((host, port))
             return False
         except OSError:
@@ -53,7 +55,7 @@ def _is_port_in_use(host: str, port: int) -> bool:
 def _pids_on_port(port: int) -> list[int]:
     try:
         out = subprocess.run(
-            ["lsof", "-ti", f"tcp:{port}"],
+            ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
             capture_output=True, text=True,
         ).stdout.strip()
         return [int(p) for p in out.split() if p.strip()] if out else []
@@ -61,12 +63,22 @@ def _pids_on_port(port: int) -> list[int]:
         return []
 
 
-def _free_port(port: int, kill: bool) -> bool:
-    """Free a port by terminating the process holding it. Returns True if free."""
+def _is_ours(pid: int) -> bool:
+    """Whether a process is one of the two services, left behind by an earlier run."""
+    try:
+        out = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    return "app.backend.server:app" in out or "app.backend.wp_server:app" in out
+
+
+def _free_port(host: str, port: int, kill: bool) -> bool:
+    """Free a port by terminating a service left behind on it. Returns True if free.
+
+    Other programs are left alone.
+    """
     pids = _pids_on_port(port)
-    if not pids:
-        return True
-    if not kill:
+    if not kill or not pids or not all(_is_ours(pid) for pid in pids):
         return False
     print(f"  Port {port} held by PID(s) {pids}; terminating them...")
     for pid in pids:
@@ -76,7 +88,7 @@ def _free_port(port: int, kill: bool) -> bool:
             pass
     for _ in range(20):
         time.sleep(0.5)
-        if not _is_port_in_use("0.0.0.0", port):
+        if not _is_port_in_use(host, port):
             return True
     # Hard kill fallback
     for pid in pids:
@@ -85,7 +97,7 @@ def _free_port(port: int, kill: bool) -> bool:
         except Exception:
             pass
     time.sleep(1)
-    return not _is_port_in_use("0.0.0.0", port)
+    return not _is_port_in_use(host, port)
 
 
 class _Child:
@@ -125,7 +137,7 @@ def main():
     parser.add_argument("--hd-host", default=_env("HD_HOST", "HYPERDECK_HOST", default="0.0.0.0"))
     parser.add_argument("--wp-host", default=os.environ.get("WP_HOST", "0.0.0.0"))
     parser.add_argument("--kill-port", dest="kill_port", action="store_true", default=True,
-                        help="Free a port held by a stale process on startup (default)")
+                        help="Stop services left behind by an earlier run (default)")
     parser.add_argument("--no-kill-port", dest="kill_port", action="store_false",
                         help="Fail instead of freeing a busy port")
     args = parser.parse_args()
@@ -141,19 +153,21 @@ def main():
     for svc, host, port in (("HyperDeck", args.hd_host, args.hd_port),
                              ("Web Presenter", args.wp_host, args.wp_port)):
         if _is_port_in_use(host, port):
-            if not _free_port(port, kill=args.kill_port):
+            if not _free_port(host, port, kill=args.kill_port):
                 print(f"ERROR: Port {port} is already in use by another process ({svc}).")
-                print("       Kill it manually, or let this script free it (default behavior).")
+                print("       Stop that program, or choose other ports with HYPERDECK_PORT and WP_PORT.")
                 sys.exit(1)
             if args.kill_port:
                 print(f"  Freed port {port} for {svc}.")
 
+    # Pages keep a connection open for live updates, so do not wait for them.
+    graceful = ["--timeout-graceful-shutdown", "3"]
     hd_cmd = [python, "-m", "uvicorn", "app.backend.server:app",
               "--host", args.hd_host, "--port", str(args.hd_port),
-              *([] if not hd_reload else ["--reload"])]
+              *graceful, *(["--reload"] if hd_reload else [])]
     wp_cmd = [python, "-m", "uvicorn", "app.backend.wp_server:app",
               "--host", args.wp_host, "--port", str(args.wp_port),
-              *([] if not wp_reload else ["--reload"])]
+              *graceful, *(["--reload"] if wp_reload else [])]
 
     children = [
         _Child("HyperDeck", hd_cmd, env),
