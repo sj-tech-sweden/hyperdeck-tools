@@ -46,3 +46,11 @@ app/backend/auth.json
 app/backend/auth.json.lock
 app/backend/active_event.json
 app/backend/wp_apply_log.jsonl
+app/backend/active_stream.json
+app/backend/stream_profiles.json
+app/backend/youtube_config.json
+app/backend/stagewire_labels.json
+app/backend/transfers.json
+app/backend/storage_queue.json
+app/backend/wp_pending_changes.json
+app/backend/wp_auto_applied.json

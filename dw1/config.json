@@ -1,2 +1,0 @@
-{"destinations":["/tmp/rev/dest"],"filename_template":"{year}-{month}-{day}/{planned_title}_{deck_name}_Slot{slot_id}{ext}","hyperdecks":{"Main cam":"127.0.0.2","Side cam":"127.0.0.3","Old deck":"127.0.0.9"},"stage_mode":"global","global_stage":"Main Stage","schedule_auto_mode":false,"schedule_max_drift_minutes":45,
-"webpresenters":{"WP One":"127.0.0.4","WP Two":"127.0.0.5"},"wp_presenter_roles":{"WP One":"primary","WP Two":"backup"},"wp_stages":{"WP One":"Main Stage","WP Two":"Main Stage"}}
