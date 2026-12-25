@@ -28,18 +28,16 @@ and a `BREAKING CHANGE` / `!` → major.
 
 ## Required Secrets
 
-The repository's workflow token (`GITHUB_TOKEN`) is locked to read-only, so it
-cannot open pull requests or push to GitHub Container Registry. Both workflows
-therefore authenticate with a Personal Access Token stored as the
-`RELEASE_PLEASE_TOKEN` secret. Create a classic PAT with these scopes:
+`release.yml` uses a Personal Access Token stored as the `RELEASE_PLEASE_TOKEN`
+secret, because a release published with the built-in `GITHUB_TOKEN` does not start
+`build.yml`. `build.yml` uses the same token to attach files to the release.
 
-- `repo` — to open the release PR and create/upload the GitHub Release
-- `write:packages` — to push the multi-arch image to GHCR
+Create a fine-grained token for this repository with read and write access to
+**Contents** and **Pull requests**, or a classic token with the `repo` scope. Add it at
+**Settings → Secrets and variables → Actions** as `RELEASE_PLEASE_TOKEN`.
 
-(or an equivalent fine-grained PAT with read/write on Contents, Pull requests,
-and Packages). Add it at **Settings → Secrets and variables → Actions** as
-`RELEASE_PLEASE_TOKEN`. If the secret is missing, the workflows fall back to
-`GITHUB_TOKEN`, which will fail with a permissions error.
+The token needs no access to packages. The Docker image is pushed with `GITHUB_TOKEN`,
+which `build.yml` gives write access to packages.
 
 ## Triggering a Release
 
@@ -72,6 +70,13 @@ triggers `build.yml`.
 - Go to [Releases](https://github.com/sj-tech-sweden/hyperdeck-tools/releases)
 - Confirm the release appears with three assets and auto-generated notes
 - Check the Docker build in [Packages](https://github.com/sj-tech-sweden/hyperdeck-tools/pkgs/container/hyperdeck-tools)
+
+### Build missing files again
+
+If a build failed, open [Build Release Assets](https://github.com/sj-tech-sweden/hyperdeck-tools/actions/workflows/build.yml),
+choose **Run workflow**, leave the branch at `main` and enter the tag, such as `v0.5.0`.
+It builds the files from the code of that release and replaces any that are already there.
+Only do this for the newest release, because the Docker tag `latest` moves to it.
 
 ## Docker Image
 
@@ -189,6 +194,8 @@ The `latest` tag always points to the most recent release.
 ### Docker build fails
 
 - Ensure the tag follows `v*` format (e.g., `v1.0.0`)
+- If the push is denied, open the [package's settings](https://github.com/orgs/sj-tech-sweden/packages/container/hyperdeck-tools/settings)
+  and check under **Manage Actions access** that this repository has the role **Write**
 - Check the [Actions tab](https://github.com/sj-tech-sweden/hyperdeck-tools/actions) for build logs
 - QEMU cross-compilation for arm64 may be slow on first build — subsequent builds use GitHub Actions cache
 

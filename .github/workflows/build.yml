@@ -2,10 +2,23 @@ name: Build Release Assets
 
 # Triggered when release-please publishes a GitHub Release. Builds and attaches
 # the Docker image (multi-arch) and the standalone macOS / Windows binaries.
+#
+# It can also be started by hand for a release that already exists, for example
+# when a file is missing: Actions > Build Release Assets > Run workflow. That
+# uses the workflow from main and the code from the chosen tag.
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag of the newest release, such as v0.5.0 (the Docker tag "latest" follows it)'
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 permissions:
   contents: write
@@ -19,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
       - uses: docker/setup-qemu-action@v4
@@ -32,15 +45,16 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          # Not RELEASE_PLEASE_TOKEN: fine-grained tokens cannot write packages.
+          password: ${{ github.token }}
 
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}},value=${{ github.event.release.tag_name }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ github.event.release.tag_name }}
+            type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.RELEASE_TAG }}
             type=raw,value=latest
 
       - uses: docker/build-push-action@v7
@@ -60,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
       - uses: actions/setup-python@v7
@@ -85,7 +99,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           files: dist/hyperdeck-tools-macos-*.zip
 
   # ── Windows standalone binary ────────────────────────────────────────
@@ -95,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
       - uses: actions/setup-python@v7
@@ -114,5 +128,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           files: dist/hyperdeck-tools.exe
