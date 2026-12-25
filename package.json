@@ -6,7 +6,7 @@
     "build:css": "tailwindcss --input styles/tailwind.css --output app/frontend/app.css --minify"
   },
   "devDependencies": {
-    "@sj-tech-sweden/ui": "^0.6.0",
+    "@sj-tech-sweden/ui": "^0.8.0",
     "@tailwindcss/cli": "4.3.5",
     "tailwindcss": "4.3.5"
   }
