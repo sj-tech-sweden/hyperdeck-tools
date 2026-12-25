@@ -52,6 +52,7 @@ def check(data_dir: str) -> None:
         assert "/app.js" in call(f"{base}/"), f"{base} does not show the app"
         assert "hdFetch" in call(f"{base}/app.js")
         assert ".flex" in call(f"{base}/app.css")
+        assert '"version": ""' not in call(f"{base}/service.js"), f"{base} does not know its version"
 
     call(f"{HD}/api/config", {"global_stage": "Smoke"})
     with open(os.path.join(data_dir, "config.json"), encoding="utf-8") as f:

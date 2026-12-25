@@ -25,8 +25,8 @@ from app.backend.config_store import ConfigUnreadableError, read_config, split_h
 from app.backend.hyperdeck_control import HYPERDECK_PORT
 from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
+from app.backend.utils import app_version, restrict_data_file_permissions, service_info_script, setup_logging
 from app.backend.utils import atomic_json_write as _atomic_json_write
-from app.backend.utils import restrict_data_file_permissions, service_info_script, setup_logging
 
 logger = logging.getLogger(__name__)
 setup_logging("hyperdeck")
@@ -52,13 +52,16 @@ def log_command(command: str, host: str, deck_name: str = "", success: bool = Tr
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from app.backend.core_daemon import start_background_monitor, stop_background_monitor
+    from app.backend.core_daemon import (
+        resume_interrupted_transfers,
+        start_background_monitor,
+        stop_background_monitor,
+    )
     from app.backend.storage_plugin_manager import resume_unfinished_uploads
-    from app.backend.transfer_log import reconcile_in_progress_transfers
     restrict_data_file_permissions()
-    reconcile_in_progress_transfers()
     resume_unfinished_uploads()
     start_background_monitor()
+    resume_interrupted_transfers()
     yield
     await stop_background_monitor()
 
@@ -309,21 +312,25 @@ def _collect_options_from_text(raw_text: str, options: dict[str, list[str]], key
             # Take text after the first colon if present.
             value_part = line.split(":", 1)[1].strip() if ":" in line else line
 
-            # Gather braced and regular split values.
-            for match in re.findall(r"\{([^}]+)\}", value_part):
-                for part in _split_option_values(match):
+            # The choices can be listed in braces.
+            for value in re.findall(r"\{([^}]+)\}", value_part) or [value_part]:
+                for part in _split_option_values(value):
                     _append_unique_case_insensitive(candidates, part)
-            for part in _split_option_values(value_part):
-                _append_unique_case_insensitive(candidates, part)
 
         for candidate in candidates:
             _append_unique_case_insensitive(options[key], candidate)
 
 
+def _is_recording(host: str) -> bool:
+    from app.backend.core_daemon import global_deck_state_cache
+
+    return global_deck_state_cache.get(host, {}).get("transport_status") == "Recording"
+
+
 async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> tuple[dict[str, list[str]], str]:
     from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
 
-    # Strict device-driven mode: no default fallback lists.
+    # No default lists: only what the deck or the profile of its model says.
     options: dict[str, list[str]] = {k: [] for k in DECK_SETTING_KEYS}
     discovered: dict[str, list[str]] = {}
     source = "current_only"
@@ -337,52 +344,24 @@ async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> 
     except Exception:
         model_name = ""
 
-    # Query current configuration (supported on all HyperDeck models) and extract values.
-    try:
-        cfg_response = await send_hyperdeck_command(host, "configuration")
-        _collect_options_from_text(cfg_response, discovered)
-        parsed_cfg = parse_hyperdeck_response(cfg_response)
-        if is_hyperdeck_success_code(parsed_cfg.get("_code")):
-            for key in options.keys():
-                current_val = str(parsed_cfg.get(key, "")).strip()
-                if current_val:
-                    discovered.setdefault(key, [])
-                    _append_unique_case_insensitive(discovered[key], current_val)
-    except Exception:
-        pass
+    model_profile = load_model_capability_profiles().get(model_name, {}) if model_name else {}
 
-    # Probe specific commands to discover field-specific options from actual device replies.
-    for setting_key in options.keys():
-        probe_commands = [
-            f"configuration: {setting_key}: ?",
-            f"configuration: {setting_key}",
-            f"configuration: {setting_key}:",
-        ]
-        for probe_command in probe_commands:
+    # Only ask about what the model's profile does not say, and leave a deck alone while it records.
+    recording = _is_recording(host)
+    unknown = [] if recording else [key for key in DECK_SETTING_KEYS if not model_profile.get(key)]
+    for setting_key in unknown:
+        for probe_command in (f"configuration: {setting_key}: ?", f"configuration: {setting_key}"):
             try:
                 response = await send_hyperdeck_command(host, probe_command)
-                temp = {setting_key: []}
-                _collect_options_from_text(response, temp, {setting_key})
-                for value in temp[setting_key]:
-                    discovered.setdefault(setting_key, [])
-                    _append_unique_case_insensitive(discovered[setting_key], value)
             except Exception:
-                continue
-
-    # Slot probes for current/available video format context.
-    for slot_cmd in ("slot info", "slot select", "slot select: video format: ?", "slot select: video format:"):
-        try:
-            response = await send_hyperdeck_command(host, slot_cmd)
-            temp = {"default standard": [], "file format": []}
-            _collect_options_from_text(response, temp, {"default standard", "file format"})
-            for value in temp["default standard"]:
-                discovered.setdefault("default standard", [])
-                _append_unique_case_insensitive(discovered["default standard"], value)
-            for value in temp["file format"]:
-                discovered.setdefault("file format", [])
-                _append_unique_case_insensitive(discovered["file format"], value)
-        except Exception:
-            continue
+                break
+            if not is_hyperdeck_success_code(parse_hyperdeck_response(response).get("_code")):
+                break
+            found: dict[str, list[str]] = {setting_key: []}
+            _collect_options_from_text(response, found, {setting_key})
+            if found[setting_key]:
+                discovered[setting_key] = found[setting_key]
+                break
 
     # Per setting, keep only device-reported options.
     for key in list(options.keys()):
@@ -391,8 +370,6 @@ async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> 
 
     # Prefer model profile lists for known models so UI remains stable and complete.
     used_model_profile = False
-    model_profiles = load_model_capability_profiles()
-    model_profile = model_profiles.get(model_name, {}) if model_name else {}
     if model_profile:
         for key in options.keys():
             profile_values = model_profile.get(key, [])
@@ -416,6 +393,8 @@ async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> 
             source = "device_partial"
     elif used_model_profile:
         source = "model_profile"
+    elif recording:
+        source = "recording"
 
     # Ensure current values are selectable even when option enumeration is incomplete.
     for key in options.keys():
@@ -467,6 +446,8 @@ async def discover_deck_slots(host: str) -> list[str]:
             response = await send_hyperdeck_command(host, f"slot info: slot id: {slot_num}")
             parsed = parse_hyperdeck_response(response)
             if not is_hyperdeck_success_code(parsed.get("_code")):
+                if discovered:
+                    break  # The slots are numbered in a row, so there are no more.
                 continue
             slot_id = str(parsed.get("slot id", "") or "").strip()
             if not slot_id:
@@ -930,25 +911,23 @@ def build_deck_schedule_resolution(
             "auto_selected": False,
         }
 
-    next_tuple = min(stage_filtered, key=lambda pair: pair[1])
-    future_candidates = [pair for pair in stage_filtered if pair[1] >= now]
-    if future_candidates:
-        next_tuple = min(future_candidates, key=lambda pair: pair[1])
-
     nearest_tuple = min(stage_filtered, key=lambda pair: abs((pair[1] - now).total_seconds()))
     nearest_event, nearest_time = nearest_tuple
     nearest_diff = abs((nearest_time - now).total_seconds()) / 60.0
     matched_event = nearest_event if nearest_diff <= drift_minutes else None
 
-    next_event, next_time = next_tuple
-    next_diff = int((next_time - now).total_seconds() / 60)
-    next_payload = {
-        "id": next_event.get("id", ""),
-        "planned_title": next_event.get("planned_title", ""),
-        "start_time": next_event.get("start_time", ""),
-        "stage": next_event.get("stage", ""),
-        "minutes_until": next_diff,
-    }
+    # An event can be active before it starts. Then the next one is the one after it.
+    upcoming = [pair for pair in stage_filtered if pair[1] >= now and pair[0] is not matched_event]
+    next_payload = None
+    if upcoming:
+        next_event, next_time = min(upcoming, key=lambda pair: pair[1])
+        next_payload = {
+            "id": next_event.get("id", ""),
+            "planned_title": next_event.get("planned_title", ""),
+            "start_time": next_event.get("start_time", ""),
+            "stage": next_event.get("stage", ""),
+            "minutes_until": int((next_time - now).total_seconds() / 60),
+        }
 
     matched_payload = None
     if matched_event is not None:
@@ -1301,6 +1280,7 @@ async def health_check():
     connected = sum(1 for v in global_deck_state_cache.values() if v.get("connected"))
     return {
         "status": "ok",
+        "version": app_version(),
         "daemon_running": _monitor_task is not None and not _monitor_task.done(),
         "decks_configured": len(decks),
         "decks_connected": connected,
@@ -2096,6 +2076,8 @@ async def format_deck_card(host: str, payload: dict[str, Any]):
 async def get_deck_configuration(host: str, debug: bool = False):
     """Retrieve the current configuration from a single HyperDeck."""
     await _validate_deck_host(host)
+    if debug and _is_recording(host):
+        raise HTTPException(status_code=409, detail="The deck is recording. Try again when it has stopped.")
     from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
     response = await send_hyperdeck_command(host, "configuration")
     parsed = parse_hyperdeck_response(response)

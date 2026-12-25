@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.backend.server import (
     _append_unique_case_insensitive,
@@ -392,6 +392,17 @@ class TestBuildDeckScheduleResolution:
         result = build_deck_schedule_resolution(config, "Deck1", schedule)
         assert result["matched_event"] is not None
         assert result["matched_event"]["id"] == "evt1"
+
+    def test_next_event_is_the_one_after_the_active_one(self):
+        now = datetime.now()
+        config = {"stage_mode": "global", "global_stage": "Main", "schedule_max_drift_minutes": 60}
+        schedule = [
+            {"id": name, "start_time": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M")}
+            for name, minutes in (("past", -300), ("active", 10), ("next", 50))
+        ]
+        result = build_deck_schedule_resolution(config, "Deck1", schedule)
+        assert (result["matched_event"]["id"], result["next_event"]["id"]) == ("active", "next")
+        assert build_deck_schedule_resolution(config, "Deck1", schedule[:2])["next_event"] is None
 
     def test_stage_filtering(self):
         now = datetime.now()

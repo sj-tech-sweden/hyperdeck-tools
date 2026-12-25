@@ -16,6 +16,7 @@ a = Analysis(
     datas=[
         ("app/frontend", "app/frontend"),
         ("app/backend/plugins", "app/backend/plugins"),
+        (".release-please-manifest.json", "."),
         ("app/backend/model_capability_profiles.json", "app/backend"),
     ],
     hiddenimports=plugins,

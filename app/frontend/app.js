@@ -22,6 +22,8 @@ const SERVICE_INFO = window.HYPERDECK_TOOLS || {
 const IS_WP = SERVICE_INFO.service === 'webpresenter';
 const IS_HD = !IS_WP;
 
+if (SERVICE_INFO.version) document.getElementById('app-version').textContent = `Version ${SERVICE_INFO.version}`;
+
 let HD_API_BASE = '';
 let WP_API_BASE = '';
 
@@ -358,7 +360,8 @@ async function loadSettingsGroupsOptionSuggestions(host) {
             options: (data && typeof data.options === 'object' && data.options) ? data.options : {},
             sourceLabel: settingsGroupsSuggestionSourceLabel(normalizedHost, String(data?.options_source || '')),
         };
-        settingsGroupsOptionSuggestionsCache[normalizedHost] = payload;
+        // A deck that records is not asked for its choices, so ask again next time.
+        if (data.options_source !== 'recording') settingsGroupsOptionSuggestionsCache[normalizedHost] = payload;
         return payload;
     } catch (_) {
         return { host: normalizedHost, options: {}, sourceLabel: '' };
@@ -1661,6 +1664,12 @@ async function saveConfigToServer() {
     } catch (e) { showToast('Settings were not saved. The server cannot be reached.', 'error'); }
 }
 
+function showSearchedNetwork(elementId, network, complete) {
+    document.getElementById(elementId).innerText = complete
+        ? `Searched network: ${network}`
+        : `Searched ${network}, because the whole network is too large. Add other devices by their IP address.`;
+}
+
 async function triggerDiscovery() {
     const btn = document.getElementById('btn-discover');
     const panel = document.getElementById('discovery-panel');
@@ -1674,7 +1683,7 @@ async function triggerDiscovery() {
     try {
         const res = await hdFetch('/api/discover');
         const data = await res.json();
-        document.getElementById('discovery-subnet').innerText = `Searched network: ${data.subnet_scanned}`;
+        showSearchedNetwork('discovery-subnet', data.subnet_scanned, data.complete);
 
         const existing = new Map(deckFormRows().map(row => [row.ip, row.name || row.ip]));
         renderDiscoveryList(list, data.found.map(ip => ({ ip, existing: existing.get(ip) })), addDiscoveredDeck);
@@ -3701,6 +3710,8 @@ async function openDeckSettings(host, name) {
             const reportedByDeck = ['device', 'device_partial'].includes(data.options_source);
             sourceEl.innerText = reportedByDeck
                 ? 'The deck reported which choices it has.'
+                : data.options_source === 'recording'
+                ? 'The deck is recording, so only the current values can be chosen. Open this again when it has stopped.'
                 : 'The deck did not list all its choices, so some of these may not work on this model.';
         }
         _renderCurrentSettingsPanel(settings);
@@ -4714,7 +4725,7 @@ async function wpDiscover() {
         const res = await wpFetch('/api/wp/discover');
         if (!res.ok) throw new Error();
         const data = await res.json();
-        subnetEl.innerText = `Searched network: ${data.subnet}`;
+        showSearchedNetwork('wp-discovery-subnet', data.subnet, data.complete);
         const existing = new Map(Object.values(wpPresentersConfig).map(wp => [wp.host, wp.name]));
         const devices = (data.found || []).map(d => ({ ip: d.ip, label: d.label || d.model, existing: existing.get(d.ip) }));
         renderDiscoveryList(list, devices, addDiscoveredPresenter);

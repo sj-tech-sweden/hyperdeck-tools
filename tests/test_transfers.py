@@ -303,3 +303,40 @@ def test_recording_that_goes_on_in_the_other_slot_is_copied_from_both(ftp, deck_
 
     asyncio.run(_session())
     assert copied == ["1", "2"]
+
+
+@pytest.fixture()
+def restarted(ftp, dirs, monkeypatch, tmp_path):
+    """The program just started again, and the log says that clip.mov was being copied."""
+    from app.backend import transfer_log
+
+    monkeypatch.setattr(transfer_log, "TRANSFERS_FILE", str(tmp_path / "transfers.json"))
+    monkeypatch.setattr(cd, "_load_runtime_config", lambda: {"destinations": dirs, "hyperdecks": {"D": "deck"}})
+    monkeypatch.setattr(cd, "_distribute_to_storage_destinations", lambda *args: None)
+    monkeypatch.setattr(cd, "_runtime_state", {})
+    monkeypatch.setattr(cd, "global_deck_state_cache", {})
+    transfer_log.log_transfer_start("deck", "1", "clip.mov", "Main_Show.mov")
+    return transfer_log
+
+
+def test_an_interrupted_transfer_continues_when_the_deck_answers(restarted, dirs):
+    async def _run():
+        cd.resume_interrupted_transfers()
+        assert cd.reserve_filename(dirs, "Main_Show.mov") == "Main_Show_2.mov"
+        cd.release_filename("Main_Show_2.mov")
+        await asyncio.sleep(0.01)
+        assert restarted.get_transfer_status("deck", "1", "clip.mov") == "in_progress"
+        assert [os.listdir(d) for d in dirs] == [[], []]
+        cd._runtime_state["deck"] = {"poll_failures": 0, "last_transport_status": "Stopped"}
+        await asyncio.wait_for(asyncio.gather(*cd._background_tasks), 5)
+
+    asyncio.run(_run())
+    assert [os.listdir(d) for d in dirs] == [["Main_Show.mov"], ["Main_Show.mov"]]
+    assert restarted.get_transfer_status("deck", "1", "clip.mov") == "completed"
+    assert "Main_Show.mov" not in cd._reserved_filenames
+
+
+def test_an_interrupted_transfer_from_a_removed_deck_is_failed(restarted, monkeypatch):
+    monkeypatch.setattr(cd, "_load_runtime_config", lambda: {"hyperdecks": {}})
+    cd.resume_interrupted_transfers()
+    assert restarted.get_transfer_status("deck", "1", "clip.mov") == "failed"

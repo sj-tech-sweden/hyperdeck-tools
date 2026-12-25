@@ -56,3 +56,10 @@ def test_page_loads_nothing_from_the_internet():
     assert not re.findall(r"(?:url\(|@import\s*)[\"']?(?:https?:)?//[^\"')]*", css)
     fonts = re.findall(r"url\([\"']?/(fonts/[^\"')]+)", css)
     assert fonts and all((ROOT / "app" / "frontend" / font).is_file() for font in fonts)
+
+
+def test_the_version_is_known():
+    from app.backend.utils import app_version
+
+    assert re.fullmatch(r"\d+\.\d+\.\d+", app_version())
+    assert '".release-please-manifest.json"' in (ROOT / "hyperdeck-tools.spec").read_text(encoding="utf-8")

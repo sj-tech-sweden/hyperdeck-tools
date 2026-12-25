@@ -191,3 +191,61 @@ def test_ignored_settings_are_reported(presenter):
     res = TestClient(wp_server.app).post(
         "/api/wp/127.0.0.1/settings", json={"Video Mode": "auto", "Current Platform": "Unknown"})
     assert res.json()["ignored"] == ["Current Platform"]
+
+
+def test_a_known_model_is_not_asked_for_what_its_profile_says(deck):
+    from app.backend import server
+
+    deck.replies["device info"] = "204 device info:\r\nmodel: HyperDeck Studio Mini\r\n"
+    res = TestClient(server.app).get("/api/control/127.0.0.1/configuration").json()
+    assert "QuickTimeProRes" in res["options"]["file format"]
+    assert [c for c in deck.received if c.startswith("configuration:")] == [
+        "configuration: timecode preset: ?",
+        "configuration: timecode preset"
+    ]
+
+
+def test_an_unknown_model_is_asked_once_per_setting(deck):
+    from app.backend import server
+
+    for key in server.DECK_SETTING_KEYS:
+        deck.replies[f"configuration: {key}: ?"] = "102 invalid value"
+    deck.replies["configuration: video input: ?"] = "211 configuration:\r\nvideo input: {SDI, HDMI}\r\n"
+    res = TestClient(server.app).get("/api/control/127.0.0.1/configuration").json()
+    assert res["options"]["video input"] == ["SDI", "HDMI"]
+    assert len([c for c in deck.received if c.startswith("configuration:")]) == len(server.DECK_SETTING_KEYS)
+
+
+def test_a_recording_deck_is_only_asked_for_its_current_settings(deck):
+    from app.backend import core_daemon, server
+
+    core_daemon.global_deck_state_cache["127.0.0.1"] = {"transport_status": "Recording"}
+    deck.replies["configuration"] = "211 configuration:\r\nvideo input: SDI\r\n"
+    client = TestClient(server.app)
+    res = client.get("/api/control/127.0.0.1/configuration").json()
+    assert res["options_source"] == "recording"
+    assert res["options"]["video input"] == ["SDI"]
+    assert deck.received == ["configuration", "slate clips", "slate project", "device info"]
+    assert client.get("/api/control/127.0.0.1/configuration?debug=true").status_code == 409
+
+
+@pytest.mark.parametrize("network, searched, complete", [
+    ("192.168.1.20/24", "192.168.1.0/24", True),
+    ("10.4.5.6/22", "10.4.4.0/22", True),
+    ("10.4.5.6/8", "10.4.4.0/22", False),
+])
+def test_a_large_network_is_only_searched_near_this_computer(monkeypatch, network, searched, complete):
+    import ipaddress
+
+    from app.backend import discovery
+
+    async def _nobody(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(discovery, "get_active_interface", lambda: ipaddress.IPv4Interface(network))
+    monkeypatch.setattr(discovery, "check_hyperdeck_port", _nobody)
+    monkeypatch.setattr(discovery, "check_connectivity", _nobody)
+    decks = asyncio.run(discovery.discover_hyperdecks())
+    presenters = asyncio.run(discovery.discover_web_presenters())
+    assert (decks["subnet_scanned"], decks["complete"]) == (searched, complete)
+    assert (presenters["subnet"], presenters["complete"]) == (searched, complete)

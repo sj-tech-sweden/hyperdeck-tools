@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.backend import core_daemon as cd
 from app.backend import server, wp_server
 from app.backend.config_store import split_host_port
+from app.backend.utils import app_version
 from app.backend.wp_daemon import build_wp_device_settings
 
 
@@ -175,6 +176,8 @@ def test_page_learns_the_ports(monkeypatch, app, name):
     monkeypatch.setenv("WP_PORT", "9002")
     body = TestClient(app).get("/service.js").text
     info = json.loads(body.removeprefix("window.HYPERDECK_TOOLS = ").rstrip().rstrip(";"))
+    version = info.pop("version")
+    assert version == app_version() != ""
     assert info == {"service": name, "hyperdeckPort": "9001", "webPresenterPort": "9002"}
 
 

@@ -683,6 +683,8 @@ async def _transfer_recorded_clips(
     clips_before: dict[str, int | None] | None,
     title: str | None = None,
 ) -> None:
+    from app.backend.transfer_log import log_transfer_start
+
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         _finish_transfer(host, "Not Copied", "The recording was not copied, because no destination folder is set.")
@@ -710,11 +712,11 @@ async def _transfer_recorded_clips(
 
     stage = _resolve_deck_stage(config, deck_name)
     template = str(config.get("filename_template") or "{year}{month}{day}_{planned_title}{ext}")
-    errors = []
     # There can be more than one, when the deck was stopped and started between two polls.
+    local_names = {}
     for clip in clips:
         original_base, ext = os.path.splitext(clip)
-        local_filename = reserve_filename(destinations, generate_target_filename(
+        local_names[clip] = reserve_filename(destinations, generate_target_filename(
             deck_name=deck_name,
             template=template,
             stage=stage,
@@ -724,6 +726,10 @@ async def _transfer_recorded_clips(
             started_at=started_at,
             title=title,
         ))
+        # Note them all, so that those that still wait are not forgotten in a restart.
+        log_transfer_start(host, slot_id, clip, local_names[clip])
+    errors = []
+    for clip, local_filename in local_names.items():
         try:
             result = await run_transfer(deck_name, host, slot_id, clip, local_filename, destinations, config)
         finally:
@@ -806,6 +812,49 @@ async def run_transfer(
     if result.completed:
         _distribute_to_storage_destinations(local_filename, config)
     return result
+
+
+async def _wait_until_deck_answers(host: str) -> None:
+    while True:
+        runtime = _runtime_state.get(host, {})
+        # The first failures after a start do not count as a lost connection yet, so look for an answer.
+        if runtime.get("poll_failures") == 0 and runtime.get("last_transport_status") != "Configured":
+            return
+        await asyncio.sleep(1)
+
+
+async def _resume_transfers_from_deck(deck_name: str, host: str, transfers: list[dict[str, Any]]) -> None:
+    try:
+        # After a power cut, the deck can need more time to start than this program.
+        await _wait_until_deck_answers(host)
+        for item in transfers:
+            config = _load_runtime_config()
+            destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
+            logger.info("Continuing with %s from %s", item["remote_filename"], host)
+            await run_transfer(
+                deck_name, host, item["slot_id"], item["remote_filename"], item["local_filename"], destinations, config
+            )
+    finally:
+        for item in transfers:
+            release_filename(item["local_filename"])
+
+
+def resume_interrupted_transfers() -> None:
+    """Start again with the recordings that were being copied when the program stopped."""
+    from app.backend.transfer_log import interrupted_transfers, log_transfer_failed
+
+    decks = _load_runtime_config().get("hyperdecks") or {}
+    deck_names = {parse_deck_host_port(value)[0]: str(name) for name, value in decks.items()}
+    by_host: dict[str, list[dict[str, Any]]] = {}
+    for item in interrupted_transfers():
+        host = item["deck_host"]
+        # Claim the name now, so that a new recording does not take it.
+        if host in deck_names and reserve_filename([], item["local_filename"], exact=True):
+            by_host.setdefault(host, []).append(item)
+        else:
+            log_transfer_failed(host, item["slot_id"], item["remote_filename"])
+    for host, transfers in by_host.items():
+        _start_background(_resume_transfers_from_deck(deck_names[host], host, transfers))
 
 
 def _distribute_to_storage_destinations(local_filename: str, config: dict[str, Any]) -> None:

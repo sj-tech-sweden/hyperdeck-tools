@@ -10,7 +10,7 @@ import tempfile
 from logging.handlers import RotatingFileHandler
 from typing import Any
 
-from app.backend.paths import data_path
+from app.backend.paths import data_path, program_path
 
 logger = logging.getLogger(__name__)
 
@@ -109,11 +109,21 @@ def atomic_json_write(file_path: str, data: Any) -> None:
         raise
 
 
+def app_version() -> str:
+    """Return the released version, which release-please keeps in its manifest."""
+    try:
+        with open(program_path("..", ".release-please-manifest.json"), encoding="utf-8") as f:
+            return str(json.load(f)["."])
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
 def service_info_script(service: str) -> str:
-    """Tell the page which service sent it, and on which ports both services listen."""
+    """Tell the page which service sent it, its version, and on which ports both services listen."""
     env = os.environ.get
     info = {
         "service": service,
+        "version": app_version(),
         "hyperdeckPort": env("HD_PORT") or env("HYPERDECK_PORT") or "8008",
         "webPresenterPort": env("WP_PORT") or env("WP_HTTP_PORT") or "8009",
     }
