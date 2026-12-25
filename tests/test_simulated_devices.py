@@ -128,13 +128,22 @@ def presenter(monkeypatch, tmp_path):
             while (line := self.rfile.readline().decode().strip()):
                 lines.append(line)
             self.server.received.append(lines)
-            reply = "ACK\r\n\r\n"
+            if self.server.refuses:
+                self.wfile.write(b"NACK\r\n\r\n")
+                return
+            # The device may send its answer in several pieces.
+            self.wfile.write(b"ACK\r\n\r\n")
+            time.sleep(0.05)
+            reply = ""
             if lines == ["STREAM STATE:"]:
-                reply += f"STREAM STATE:\r\nStatus: {self.server.status}\r\n\r\n"
+                reply = f"STREAM STATE:\r\nStatus: {self.server.status}\r\n\r\n"
+            if lines == ["STREAM SETTINGS:"]:
+                reply = "STREAM SETTINGS:\r\nVideo Mode: Auto\r\nCurrent Platform: YouTube\r\n\r\n"
             self.wfile.write(reply.encode())
 
     sim = _serve(Handler)
     sim.status = "Idle"
+    sim.refuses = False
     port = sim.server_address[1]
     real_send = wp_control.send_wp_command
 
@@ -157,7 +166,7 @@ def test_live_presenter_settings_need_force(presenter, status):
     assert client.post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto"}).status_code == 409
     assert presenter.received == [["STREAM STATE:"]]
     assert client.post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto", "force": True}).status_code == 200
-    assert presenter.received[-1] == ["STREAM SETTINGS:", "Video Mode: Auto"]
+    assert ["STREAM SETTINGS:", "Video Mode: Auto"] in presenter.received
 
 
 def test_idle_presenter_settings_are_applied(presenter):
@@ -165,3 +174,20 @@ def test_idle_presenter_settings_are_applied(presenter):
 
     res = TestClient(wp_server.app).post("/api/wp/127.0.0.1/settings", json={"Video Mode": "Auto"})
     assert res.status_code == 200
+
+
+def test_refused_settings_are_an_error(presenter):
+    from app.backend import wp_control
+
+    assert asyncio.run(wp_control.set_device_label("127.0.0.1", "Stage")) is True
+    assert presenter.received[-1] == ["IDENTITY:", "Label: Stage"]
+    presenter.refuses = True
+    assert asyncio.run(wp_control.set_device_label("127.0.0.1", "Stage")) is False
+
+
+def test_ignored_settings_are_reported(presenter):
+    from app.backend import wp_server
+
+    res = TestClient(wp_server.app).post(
+        "/api/wp/127.0.0.1/settings", json={"Video Mode": "auto", "Current Platform": "Unknown"})
+    assert res.json()["ignored"] == ["Current Platform"]

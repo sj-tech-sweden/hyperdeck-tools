@@ -53,9 +53,11 @@ def log_command(command: str, host: str, deck_name: str = "", success: bool = Tr
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.backend.core_daemon import start_background_monitor, stop_background_monitor
+    from app.backend.storage_plugin_manager import resume_unfinished_uploads
     from app.backend.transfer_log import reconcile_in_progress_transfers
     restrict_data_file_permissions()
     reconcile_in_progress_transfers()
+    resume_unfinished_uploads()
     start_background_monitor()
     yield
     await stop_background_monitor()
@@ -626,6 +628,14 @@ def normalize_schedule_payload(data: list[dict[str, Any]]) -> list[dict[str, Any
     for idx, item in enumerate(data):
         if isinstance(item, dict):
             normalized.append(normalize_schedule_item(item, idx))
+    # The active event is found by its ID, so two events must not share one.
+    used: set[str] = set()
+    for item in normalized:
+        base, number = item["id"], 2
+        while item["id"] in used:
+            item["id"] = f"{base}_{number}"
+            number += 1
+        used.add(item["id"])
     return normalized
 
 def read_plugin_manifest(plugin_name: str) -> dict[str, Any]:
@@ -783,17 +793,46 @@ def resolve_scoped_slate_metadata(config: dict[str, Any], deck_name: str, host: 
     return {**global_scope, **deck_scope, **event_scope}
 
 
-def resolve_record_event_id_for_deck(config: dict[str, Any], deck_name: str) -> str:
-    schedule = load_schedule()
-    resolution = build_deck_schedule_resolution(config, deck_name, schedule)
-    matched_event = resolution.get("matched_event") if isinstance(resolution, dict) else None
-    matched_id = str((matched_event or {}).get("id", "")).strip() if isinstance(matched_event, dict) else ""
-    if matched_id:
-        return matched_id
+def event_for_deck(config: dict[str, Any], deck_name: str) -> dict[str, Any]:
+    """Return the event that a recording on this deck belongs to, or an empty dict.
 
+    An event chosen by hand comes first, then the one that is due on the deck's stage.
+    """
+    schedule = load_schedule()
     active = load_active_event()
-    active_id = str((active or {}).get("id", "")).strip()
-    return active_id if active_id and active_id.lower() != "default" else ""
+    active_id = str(active.get("id") or "").strip()
+    if active_id.lower() == "default":
+        active_id = ""
+    # The schedule has the latest title. The event may have been removed from it.
+    active = next((item for item in schedule if str(item.get("id", "")).strip() == active_id), active)
+    if not config.get("schedule_auto_mode", True):
+        return active if active_id else {}
+
+    chosen_by_hand = isinstance(load_active_event().get("chosen_over"), list)
+    if config.get("stage_mode") == "per_deck":
+        stages = {str(active.get("stage") or "").strip().lower(), resolve_deck_stage(config, deck_name).lower()}
+        if len(stages - {""}) > 1:
+            active_id = ""  # The active event is on another stage.
+    if active_id and chosen_by_hand:
+        return active
+    due = build_deck_schedule_resolution(config, deck_name, schedule)["matched_event"]
+    if due:
+        return next((item for item in schedule if item.get("id") == due["id"]), due)
+    return active if active_id else {}
+
+
+def refresh_active_event(config: dict[str, Any]) -> None:
+    """Activate the event that is due, and follow a new title of the active one."""
+    schedule = load_schedule()
+    maybe_update_active_context_from_auto_mode(config, {
+        str(name): build_deck_schedule_resolution(config, str(name), schedule)
+        for name in config.get("hyperdecks") or {}
+    })
+    active = load_active_event()
+    item = next((item for item in schedule if item.get("id") == active.get("id")), None)
+    title = str((item or {}).get("planned_title") or "").strip()
+    if title and title != active.get("planned_title"):
+        save_active_event({**active, "planned_title": title})
 
 
 async def apply_scoped_slate_metadata_for_record(deck_name: str, host: str) -> list[dict[str, Any]]:
@@ -804,32 +843,11 @@ async def apply_scoped_slate_metadata_for_record(deck_name: str, host: str) -> l
     )
 
     config = _load_config()
-    schedule = load_schedule()
-
-    event_id = ""
-    event_scope: dict[str, str] = {}
-
-    resolution = build_deck_schedule_resolution(config, deck_name, schedule)
-    matched_event = resolution.get("matched_event") if isinstance(resolution, dict) else None
-    matched_id = str((matched_event or {}).get("id", "")).strip() if isinstance(matched_event, dict) else ""
-
-    if matched_id:
-        event_id = matched_id
-    else:
-        active = load_active_event()
-        active_id = str((active or {}).get("id", "")).strip()
-        if active_id and active_id.lower() != "default":
-            event_id = active_id
-
-    if event_id:
-        source_item = next((item for item in schedule if str(item.get("id", "")).strip() == event_id), None)
-        if isinstance(source_item, dict):
-            event_scope = sanitize_slate_settings(source_item.get("slate_metadata", {}))
-
-    # Event row metadata in schedule has highest precedence.
+    event = event_for_deck(config, deck_name)
     metadata = {
-        **resolve_scoped_slate_metadata(config, deck_name, host, event_id),
-        **event_scope,
+        **resolve_scoped_slate_metadata(config, deck_name, host, str(event.get("id", "")).strip()),
+        # What the event itself says in the schedule has highest precedence.
+        **sanitize_slate_settings(event.get("slate_metadata", {})),
     }
     if not metadata:
         return []
@@ -1201,6 +1219,17 @@ async def get_storage_destination_queue(dest_id: str):
     return queue_status.get(dest_id, {"pending": 0, "active": 0, "completed": 0, "failed": 0})
 
 
+@app.post("/api/storage-destinations/{dest_id}/retry")
+async def retry_storage_destination(dest_id: str):
+    """Try the failed uploads to a storage destination again."""
+    from app.backend.storage_plugin_manager import get_or_create_queue
+
+    dest = _saved_storage_destination({"id": dest_id})
+    if not dest:
+        raise HTTPException(status_code=404, detail="This storage is not in the settings.")
+    return {"status": "ok", "retried": get_or_create_queue(dest_id, dest.get("max_concurrent", 1)).retry_failed()}
+
+
 # --- HyperDeck Control & Config Routes (Brought back in) ---
 def _load_config() -> dict[str, Any]:
     # Always read from disk: the Web Presenter service writes to the same file.
@@ -1339,7 +1368,7 @@ async def get_deck_states():
     for deck_name in hyperdecks.keys():
         per_deck_resolutions[deck_name] = build_deck_schedule_resolution(config, str(deck_name), schedule)
 
-    maybe_update_active_context_from_auto_mode(config, per_deck_resolutions)
+    refresh_active_event(config)
 
     if global_deck_state_cache:
         enriched = {}
@@ -1575,6 +1604,8 @@ async def all_decks_record():
     if not decks:
         raise HTTPException(status_code=400, detail="No HyperDecks configured.")
     results = await asyncio.gather(*(_send_command_to_deck(n, h, "record") for n, h in decks.items()))
+    for result in results:
+        log_command("record", result["host"], result["name"], result["success"], result.get("response", ""))
     return {"status": "ok", "results": list(results)}
 
 
@@ -1585,6 +1616,8 @@ async def all_decks_stop():
     if not decks:
         raise HTTPException(status_code=400, detail="No HyperDecks configured.")
     results = await asyncio.gather(*(_send_command_to_deck(n, h, "stop") for n, h in decks.items()))
+    for result in results:
+        log_command("stop", result["host"], result["name"], result["success"], result.get("response", ""))
     return {"status": "ok", "results": list(results)}
 
 
@@ -1737,78 +1770,29 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
     decks = await _load_all_deck_hosts()
     deck_name = next((name for name, value in decks.items() if value == host), host)
 
-    from app.backend.core_daemon import (
-        global_deck_state_cache,
-        release_filename,
-        reserve_filename,
-        transfer_recording_from_deck,
-    )
+    from app.backend.core_daemon import release_filename, reserve_filename, run_transfer
 
     reserved = reserve_filename(destinations, local_filename, exact=bool(local_filename_raw))
     if reserved is None:
         raise HTTPException(status_code=409, detail=f"{local_filename} is already being transferred.")
     local_filename = reserved
 
-    from app.backend.transfer_log import log_transfer_complete, log_transfer_failed, log_transfer_start
-
-    log_transfer_start(host, slot_id, remote_filename, local_filename)
-
-    def _progress_callback(pct: int) -> None:
-        state = dict(global_deck_state_cache.get(host, {}))
-        state["name"] = state.get("name", deck_name)
-        state["connected"] = True
-        state["status"] = f"Transferring ({pct}%)"
-        state["transport_status"] = state.get("transport_status", "Stopped")
-        state["progress"] = max(0, min(100, int(pct or 0)))
-        state["file"] = local_filename
-        state["is_transferring"] = True
-        global_deck_state_cache[host] = state
-
     try:
-        result = await transfer_recording_from_deck(
-            host=host,
-            slot_id=slot_id,
-            remote_filename=remote_filename,
-            local_filename=local_filename,
-            destinations=destinations,
-            progress_callback=_progress_callback,
+        result = await run_transfer(
+            deck_name, host, slot_id, remote_filename, local_filename, destinations, config
         )
     finally:
         release_filename(local_filename)
 
-    if result.ok:
-        state = dict(global_deck_state_cache.get(host, {}))
-        state["name"] = state.get("name", deck_name)
-        state["connected"] = True
-        state["status"] = "Transfer Complete"
-        state["progress"] = 100
-        state["file"] = local_filename
-        state["is_transferring"] = False
-        global_deck_state_cache[host] = state
-        log_transfer_complete(host, slot_id, remote_filename, local_filename, result.completed)
-
-        from app.backend.core_daemon import _distribute_to_storage_destinations
-        await _distribute_to_storage_destinations(local_filename, config, host)
-
-        return {
-            "status": "ok",
-            "host": host,
-            "slot_id": slot_id,
-            "remote_filename": remote_filename,
-            "local_filename": local_filename,
-        }
-
-    state = dict(global_deck_state_cache.get(host, {}))
-    state["name"] = state.get("name", deck_name)
-    state["connected"] = bool(state.get("connected", True))
-    state["status"] = "Transfer Incomplete" if result.completed else "Transfer Failed"
-    state["is_transferring"] = False
-    global_deck_state_cache[host] = state
-    log_transfer_failed(host, slot_id, remote_filename, result.completed)
-    if result.completed:
-        from app.backend.core_daemon import _distribute_to_storage_destinations
-        await _distribute_to_storage_destinations(local_filename, config, host)
-    raise HTTPException(status_code=502, detail=result.error_summary())
+    if not result.ok:
+        raise HTTPException(status_code=502, detail=result.error_summary())
+    return {
+        "status": "ok",
+        "host": host,
+        "slot_id": slot_id,
+        "remote_filename": remote_filename,
+        "local_filename": local_filename,
+    }
 
 
 @app.post("/api/control/{host}/transfer-preview")
