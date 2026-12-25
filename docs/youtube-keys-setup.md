@@ -136,7 +136,7 @@ key straight from YouTube instead of from a manually maintained
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `YouTube OAuth2 credentials not configured` | The config file is missing/empty or the env vars are unset. Check `app/backend/youtube_config.json` (or the env vars) contains all three values. |
+| `Not signed in to YouTube` | The config file is missing/empty or the env vars are unset. Check `app/backend/youtube_config.json` (or the env vars) contains all three values. |
 | `Failed to get access token: …` | Wrong client secret, or the refresh token was revoked. Re-run Step 2 to get a fresh refresh token. |
 | `No live or upcoming YouTube broadcast with a stream key found.` | Create or schedule a livestream in YouTube Studio and choose a stream key for it, then retry. |
 | Keys for the wrong broadcast | The app shows the name and planned start after fetching. Delete old planned broadcasts in YouTube Studio, or enter the key by hand. |
