@@ -120,8 +120,9 @@ Stockwire Rental, Stagewire and HyperDeck Tools all use as the npm package `@sj-
 - Don't hardcode secrets or API keys. Runtime configuration comes from
   `config.json` / environment variables, never from source.
 - Run the project's lint and tests before considering a change done:
-  - `ruff check app/ tests/`
+  - `ruff check app/ tests/ e2e/`
   - `pytest -q`
+  - `pytest e2e -n auto` after changing the page, or how the app talks to devices (see CONTRIBUTING.md)
   - After changing CSS classes in `app/frontend/`: `npm ci && npm run build:css`, and
     commit `app/frontend/app.css`. The page may not load anything from the internet.
 - In the page, use the shared classes (`brand-*` for main actions), not colour values, and `.icon`

@@ -10,6 +10,7 @@ env/
 
 # Test, type-check, and lint caches
 .pytest_cache/
+test-results/
 .mypy_cache/
 .ruff_cache/
 .coverage

@@ -5,12 +5,14 @@ __pycache__
 *.pyc
 *.pyo
 tests/
+e2e/
 docs/
 *.md
 .gitignore
 renovate.json
 pyproject.toml
 requirements-dev.txt
+requirements-e2e.txt
 node_modules/
 package.json
 package-lock.json

@@ -90,7 +90,7 @@ MODEL_CAPABILITY_PROFILES_FILE = program_path("backend", "model_capability_profi
 DEFAULT_CONFIG = {
     "destinations": [],
     "storage_destinations": [],
-    "filename_template": "{year}{month}{day}_{planned_title}",
+    "filename_template": "{year}{month}{day}_{planned_title}{ext}",
     "hyperdecks": {},
     "stage_mode": "global",
     "global_stage": "",

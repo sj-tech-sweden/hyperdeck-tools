@@ -1,0 +1,6 @@
+# For the end-to-end tests in e2e/ — see CONTRIBUTING.md
+-r requirements.txt
+playwright==1.66.1
+pytest==9.2.0
+pytest-playwright==0.10.0
+pytest-xdist==3.9.0
