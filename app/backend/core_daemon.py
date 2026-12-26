@@ -188,6 +188,9 @@ def generate_target_filename(
         # Guard against templates like "... .{ext}" when ext already contains a leading dot.
         while ".." in rendered:
             rendered = rendered.replace("..", ".")
+        # Without its extension, a recording cannot be opened. The template may leave it out.
+        if "{ext" not in template and not rendered.lower().endswith(VIDEO_EXTENSIONS):
+            rendered += tokens["ext"]
         return _relative_path(rendered)
     except Exception:
         return f"{now.strftime('%Y%m%d_%H%M')}_{safe_deck_name}{ext or '.mov'}"

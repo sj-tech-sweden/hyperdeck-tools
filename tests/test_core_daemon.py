@@ -1,5 +1,7 @@
 import datetime
 
+import pytest
+
 from app.backend.core_daemon import (
     _dedupe_filename_for_destinations,
     _is_success_code,
@@ -141,6 +143,14 @@ class TestGenerateTargetFilename:
         monkeypatch.setattr("app.backend.core_daemon.get_live_event_title", lambda: "")
         result = generate_target_filename("D", "{deck_name}")
         assert result.endswith(".mov")
+
+    @pytest.mark.parametrize("template, name", [
+        ("{planned_title}", "Test.mp4"),
+        ("{planned_title}.mp4", "Test.mp4"),
+        ("{planned_title}{ext}", "Test.mp4"),
+    ])
+    def test_a_template_without_ext_still_gives_the_extension(self, template, name):
+        assert generate_target_filename("D", template, ext=".mp4", title="Test") == name
 
     def test_template_error_fallback(self, monkeypatch):
         monkeypatch.setattr("app.backend.core_daemon.get_live_event_title", lambda: "Test")

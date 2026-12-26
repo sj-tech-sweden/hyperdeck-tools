@@ -79,7 +79,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "wp_default_quality": "Streaming Medium",
     "wp_auto_apply_event": False,
     "destinations": [],
-    "filename_template": "{year}{month}{day}_{planned_title}",
+    "filename_template": "{year}{month}{day}_{planned_title}{ext}",
     "hyperdecks": {},
     "stage_mode": "global",
     "global_stage": "",

@@ -812,7 +812,7 @@ function ensureConfigShape(config) {
     if (typeof safe.global_stage !== 'string') safe.global_stage = '';
     if (typeof safe.schedule_auto_mode !== 'boolean') safe.schedule_auto_mode = true;
     if (typeof safe.schedule_max_drift_minutes !== 'number') safe.schedule_max_drift_minutes = 45;
-    if (typeof safe.filename_template !== 'string') safe.filename_template = '{year}{month}{day}_{planned_title}';
+    if (typeof safe.filename_template !== 'string') safe.filename_template = '{year}{month}{day}_{planned_title}{ext}';
     return safe;
 }
 
