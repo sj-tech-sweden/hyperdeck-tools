@@ -175,8 +175,9 @@ def test_waiting_upload_is_kept_when_its_drive_is_missing(monkeypatch, tmp_path)
 
     async def resume():
         manager.resume_unfinished_uploads()
+        return manager.get_all_queue_status()["d"]["pending"]
 
-    asyncio.run(resume())
+    assert asyncio.run(resume()) == 1
     assert json.loads(queue_file.read_text()) == waiting
 
 
