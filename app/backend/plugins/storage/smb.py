@@ -31,8 +31,8 @@ def _get_smb_connection(config: dict):
         from smbprotocol.connection import Connection
         from smbprotocol.session import Session
         from smbprotocol.tree import TreeConnect
-    except ImportError:
-        raise ImportError("smbprotocol is required for SMB storage. Install with: pip install smbprotocol")
+    except ImportError as exc:
+        raise ImportError(f"The smbprotocol library is not installed or could not be loaded: {exc}") from exc
 
     server = config.get("server", "")
     port = int(config.get("port", 445) or 445)
