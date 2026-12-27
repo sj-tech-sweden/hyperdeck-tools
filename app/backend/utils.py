@@ -1,9 +1,11 @@
 """Shared utilities for the hyperdeck-tools backend."""
 
 import errno
+import glob
 import json
 import logging
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -16,6 +18,8 @@ from app.backend.paths import data_path, program_path
 logger = logging.getLogger(__name__)
 
 DEFAULT_LOG_DIR = "/var/log/hyperdeck-tools"
+# A file that is still being copied has this at the end of its name.
+PARTIAL_SUFFIX = ".part"
 
 
 def setup_logging(service_name: str, default_log_dir: str = DEFAULT_LOG_DIR) -> None:
@@ -124,6 +128,40 @@ def atomic_json_write(file_path: str, data: Any) -> None:
         raise
 
 
+def damaged_data_files() -> list[str]:
+    """Return the names of the data files that cannot be read. The app shows them as empty."""
+    damaged = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(data_path("")), "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                json.load(f)
+        except ValueError:
+            damaged.append(os.path.basename(path))
+        except OSError:
+            pass
+    return damaged
+
+
+def remove_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def copy_verified(source: str, target: str) -> None:
+    """Copy a file under a temporary name, and give it its own name only when it is complete."""
+    partial = target + PARTIAL_SUFFIX
+    try:
+        shutil.copy2(source, partial)
+        if os.path.getsize(partial) != os.path.getsize(source):
+            raise OSError("copy is incomplete")
+        os.replace(partial, target)
+    except Exception:
+        remove_quietly(partial)
+        raise
+
+
 def app_version() -> str:
     """Return the released version, which release-please keeps in its manifest."""
     try:
@@ -141,6 +179,7 @@ def service_info_script(service: str) -> str:
         "version": app_version(),
         "hyperdeckPort": env("HD_PORT") or env("HYPERDECK_PORT") or "8008",
         "webPresenterPort": env("WP_PORT") or env("WP_HTTP_PORT") or "8009",
+        "damagedFiles": damaged_data_files(),
     }
     return f"window.HYPERDECK_TOOLS = {json.dumps(info)};\n"
 

@@ -9,7 +9,7 @@ import threading
 from typing import Any
 
 from app.backend.paths import data_path, program_path
-from app.backend.utils import atomic_json_write
+from app.backend.utils import atomic_json_write, describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -200,22 +200,16 @@ def send_file_to_storage(
     local_path: str,
     remote_name: str,
     config: dict[str, Any],
-) -> bool:
-    """Send a file to a storage backend. Returns True on success."""
+) -> None:
+    """Send a file to a storage backend. Raises an error that says why if it does not succeed."""
     module = load_storage_plugin_module(storage_type)
     if not hasattr(module, "send_file"):
         raise AttributeError(f"Plugin {storage_type} does not implement send_file().")
-    try:
-        result = module.send_file(local_path, remote_name, config)
-        if result:
-            dest = config.get("bucket") or config.get("path", "")
-            logger.info("Storage upload OK: %s -> %s[%s]", remote_name, storage_type, dest)
-        else:
-            logger.warning("Storage upload returned False: %s -> %s", remote_name, storage_type)
-        return bool(result)
-    except Exception as e:
-        logger.exception("Storage upload error: %s -> %s: %s", remote_name, storage_type, e)
-        return False
+    if not os.path.exists(local_path):
+        raise FileNotFoundError(f"The file was not found: {local_path}")
+    if not module.send_file(local_path, remote_name, config):
+        raise RuntimeError("The storage did not accept the file. The log can have more details.")
+    logger.info("Storage upload OK: %s -> %s", remote_name, storage_type)
 
 
 # --- Transfer Queue ---
@@ -234,6 +228,7 @@ class StorageTransferQueue:
         self._semaphore = asyncio.Semaphore(self._max_concurrent)
         self._tasks: set[asyncio.Task] = set()
         # Each is {"local_path", "remote_name", "state"}, with "pending", "active" or "failed" as state.
+        # A failed one also has "error".
         self._unfinished: list[dict[str, str]] = []
         self._completed: int = 0
 
@@ -257,7 +252,11 @@ class StorageTransferQueue:
             "active": self._count("active"),
             "completed": self._completed,
             "failed": self._count("failed"),
-            "failed_files": [item["remote_name"] for item in self._unfinished if item["state"] == "failed"],
+            "failures": [
+                {"file": item["remote_name"], "reason": item.get("error", "")}
+                for item in self._unfinished
+                if item["state"] == "failed"
+            ],
         }
 
     def unfinished_files(self) -> list[dict[str, str]]:
@@ -297,23 +296,32 @@ class StorageTransferQueue:
             await asyncio.sleep(wait)
             async with self._semaphore:
                 item["state"] = "active"
-                uploaded = await asyncio.to_thread(self._send, item)
+                error = await asyncio.to_thread(self._send, item)
                 item["state"] = "pending"
-            if uploaded:
+            if not error:
                 self._unfinished.remove(item)
                 self._completed += 1
                 _save_queues()
                 return
-        item["state"] = "failed"
+        item.update(state="failed", error=error)
 
-    def _send(self, item: dict[str, str]) -> bool:
+    def _send(self, item: dict[str, str]) -> str:
+        """Upload a file. Returns why it failed, or an empty text."""
         # Read the settings each time, because a failed upload is often followed by a new password.
         dest = next((d for d in load_storage_destinations() if d.get("id") == self.dest_id), None)
         if not dest:
-            return False
-        return send_file_to_storage(
-            dest.get("plugin_type", ""), item["local_path"], item["remote_name"], dest.get("config", {})
-        )
+            return "The storage is no longer in the settings."
+        plugin_type, config = dest.get("plugin_type", ""), dest.get("config", {})
+        try:
+            send_file_to_storage(plugin_type, item["local_path"], item["remote_name"], config)
+            return ""
+        except Exception as exc:
+            logger.exception("Upload of %s to %s failed", item["remote_name"], plugin_type)
+            if isinstance(exc, FileNotFoundError):
+                return str(exc)
+            # The connection test explains the usual problems better than the libraries do.
+            test = test_storage_connection(plugin_type, config)
+            return (not test["ok"] and test["message"]) or describe_error(exc)
 
 
 def _save_queues() -> None:

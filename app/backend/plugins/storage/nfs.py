@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import threading
 
+from app.backend.utils import copy_verified
+
 logger = logging.getLogger(__name__)
 
 MOUNT_HELPER = "/usr/local/libexec/hyperdeck-nfs-mount"
@@ -73,7 +75,7 @@ def ensure_mounted(config: dict) -> bool:
     options = config.get("options", "rw,soft,timeo=10")
 
     if not server or not mount_point:
-        raise RuntimeError("server address and mount point are required")
+        raise RuntimeError("Enter the server address and the mount point.")
 
     mount_point = os.path.abspath(os.path.expanduser(mount_point))
     if _is_mounted(mount_point):
@@ -81,8 +83,7 @@ def ensure_mounted(config: dict) -> bool:
 
     if shutil.which("mount.nfs") is None:
         raise RuntimeError(
-            "NFS client helper 'mount.nfs' is missing; install nfs-common "
-            "(Debian/Raspberry Pi OS)."
+            "The program 'mount.nfs' is missing. Install nfs-common (Debian, Raspberry Pi OS)."
         )
 
     if not os.path.exists(MOUNT_HELPER):
@@ -92,13 +93,13 @@ def ensure_mounted(config: dict) -> bool:
     try:
         result = _run(cmd)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("mount timed out (is the NFS server reachable?)")
+        raise RuntimeError("The NFS server did not answer in time.")
     if result.returncode != 0:
         stderr = (result.stderr or result.stdout or "").strip()
-        raise RuntimeError(stderr or "mount failed with no output")
+        raise RuntimeError(stderr or "The share could not be mounted.")
 
     if not _is_mounted(mount_point):
-        raise RuntimeError("mount reported success but the path is not mounted")
+        raise RuntimeError("The share could not be mounted.")
     return True
 
 
@@ -116,28 +117,19 @@ def ensure_unmounted(mount_point: str) -> bool:
 
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured NFS share (mounting on demand)."""
-    if not os.path.exists(local_path):
-        return False
-
     mount_point = config.get("mount_point", "")
     if not mount_point:
-        return False
+        raise ValueError("No local mount point configured.")
 
     mount_lock = _get_mount_lock(mount_point)
     with mount_lock:
-        try:
-            ensure_mounted(config)
+        ensure_mounted(config)
 
-            subfolder = config.get("subfolder", "").strip()
-            target_dir = os.path.join(mount_point, subfolder) if subfolder else mount_point
-            os.makedirs(target_dir, exist_ok=True)
-
-            target_path = os.path.join(target_dir, remote_name)
-            shutil.copy2(local_path, target_path)
-            return os.path.exists(target_path)
-        except Exception as e:
-            logger.warning("NFS upload failed: %s", e)
-            return False
+        subfolder = config.get("subfolder", "").strip()
+        target_dir = os.path.join(mount_point, subfolder) if subfolder else mount_point
+        os.makedirs(target_dir, exist_ok=True)
+        copy_verified(local_path, os.path.join(target_dir, remote_name))
+        return True
         # Intentionally left mounted so the WebUI folder browser (and subsequent
         # uploads) can reach the share without re-mounting every time.
 
@@ -161,9 +153,9 @@ def test_connection(config: dict) -> dict:
         try:
             ensure_mounted(config)
         except RuntimeError as e:
-            return {"ok": False, "message": f"Failed to mount {server}:{share}: {e}"}
+            return {"ok": False, "message": f"Could not mount {server}:{share}. {e}"}
         except Exception as e:
-            return {"ok": False, "message": f"Failed to mount {server}:{share}: {e}"}
+            return {"ok": False, "message": f"Could not mount {server}:{share}. {e}"}
 
         try:
             test_file = os.path.join(mount_point, ".hyperdeck_nfs_test")
@@ -175,13 +167,12 @@ def test_connection(config: dict) -> dict:
                 return {
                     "ok": False,
                     "message": (
-                        f"Mounted {server}:{share} at {mount_point}, but write "
-                        f"permission denied. Check the NFS export's squash/permissions "
-                        f"(e.g. root_squash maps root to nobody)."
+                        f"Connected to {server}:{share}, but not allowed to write there. "
+                        "Check the permissions of the NFS export, such as root_squash."
                     ),
                 }
             except OSError as e:
-                return {"ok": False, "message": f"Write test failed: {e}"}
+                return {"ok": False, "message": f"Could not write a test file: {e}"}
 
             return {
                 "ok": True,

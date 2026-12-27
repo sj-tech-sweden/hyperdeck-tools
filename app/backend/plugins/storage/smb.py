@@ -9,7 +9,11 @@ import os
 import re
 import uuid
 
+from app.backend.utils import PARTIAL_SUFFIX
+
 logger = logging.getLogger(__name__)
+
+CHUNK_SIZE = 1024 * 1024
 
 PLUGIN_LABEL = "SMB / CIFS Share"
 PLUGIN_DESCRIPTION = "Upload files to a Windows file share or Samba server"
@@ -42,7 +46,7 @@ def _get_smb_connection(config: dict):
     share = config.get("share", "")
 
     if not server or not share:
-        raise ValueError("server and share are required")
+        raise ValueError("Enter the server address and the share name.")
 
     if domain and username and "\\" not in username and "@" not in username:
         username = f"{domain}\\{username}"
@@ -102,63 +106,88 @@ def _ensure_directory(tree, path_parts: list[str]) -> None:
                 pass
 
 
+def _open_file(tree, path: str, disposition, options: int = 0):
+    """Open a file for writing, renaming and deleting."""
+    from smbprotocol.open import FilePipePrinterAccessMask, ImpersonationLevel, Open
+
+    f = Open(tree, path)
+    f.create(
+        ImpersonationLevel.Impersonation,
+        FilePipePrinterAccessMask.GENERIC_WRITE | FilePipePrinterAccessMask.DELETE,
+        None,
+        0,
+        disposition,
+        options,
+        None,
+    )
+    return f
+
+
+def _rename(f, new_path: str) -> None:
+    """Give an open file another name, also when there is a file with that name already."""
+    from smbprotocol.file_info import FileRenameInformation
+    from smbprotocol.open import SMB2SetInfoRequest
+
+    rename = FileRenameInformation()
+    rename["replace_if_exists"] = True
+    rename["file_name"] = new_path
+
+    request = SMB2SetInfoRequest()
+    request["info_type"] = rename.INFO_TYPE
+    request["file_info_class"] = rename.INFO_CLASS
+    request["file_id"] = f.file_id
+    request["buffer"] = rename
+    sent = f.connection.send(request, f.tree_connect.session.session_id, f.tree_connect.tree_connect_id)
+    # This raises an error if the server refused.
+    f.connection.receive(sent)
+
+
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured SMB share."""
-    if not os.path.exists(local_path):
-        return False
-
-    from smbprotocol.open import CreateDisposition, FilePipePrinterAccessMask, ImpersonationLevel, Open
-
     conn, session, tree = None, None, None
     try:
         conn, session, tree = _get_smb_connection(config)
+
+        from smbprotocol.open import CreateDisposition, CreateOptions
 
         folders = [part for part in re.split(r"[\\/]", config.get("subfolder", "").strip()) if part]
         _ensure_directory(tree, folders)
         # Windows only accepts backslashes here.
         remote_path = "\\".join([*folders, remote_name])
+        partial = remote_path + PARTIAL_SUFFIX
 
-        with open(local_path, "rb") as local_file:
-            f = Open(tree, remote_path)
-            f.create(
-                ImpersonationLevel.Impersonation,
-                FilePipePrinterAccessMask.GENERIC_WRITE,
-                None,
-                0,
-                CreateDisposition.FILE_OVERWRITE_IF,
-                0,
-                None,
-            )
+        try:
+            f = _open_file(tree, partial, CreateDisposition.FILE_OVERWRITE_IF)
             offset = 0
-            chunk_size = 1024 * 1024  # 1MB chunks
-            while True:
-                chunk = local_file.read(chunk_size)
-                if not chunk:
-                    break
-                f.write(chunk, offset)
-                offset += len(chunk)
-            f.close()
+            with open(local_path, "rb") as local_file:
+                while chunk := local_file.read(CHUNK_SIZE):
+                    f.write(chunk, offset)
+                    offset += len(chunk)
+            f.close(get_attributes=True)
+            if f.end_of_file != os.path.getsize(local_path):
+                raise OSError("The upload is incomplete.")
 
+            f = _open_file(tree, partial, CreateDisposition.FILE_OPEN)
+            _rename(f, remote_path)
+            f.close()
+        except Exception:
+            # Closing the connection below also closes the file, if it is still open.
+            try:
+                f.close()
+                _open_file(tree, partial, CreateDisposition.FILE_OPEN, CreateOptions.FILE_DELETE_ON_CLOSE).close()
+            except Exception:
+                logger.warning("The unfinished file %s could not be removed from the share", partial)
+            raise
         return True
-    except ImportError:
-        raise
-    except Exception as e:
-        logger.error("SMB upload of %s failed: %s", remote_name, e)
-        return False
     finally:
-        if tree:
+        _disconnect(conn, session, tree)
+
+
+def _disconnect(*parts) -> None:
+    for part in reversed(parts):
+        if part:
             try:
-                tree.disconnect()
-            except Exception:
-                pass
-        if session:
-            try:
-                session.disconnect()
-            except Exception:
-                pass
-        if conn:
-            try:
-                conn.disconnect()
+                part.disconnect()
             except Exception:
                 pass
 
@@ -173,7 +202,7 @@ def test_connection(config: dict) -> dict:
             Open,
         )
     except ImportError as e:
-        return {"ok": False, "message": f"smbprotocol import failed: {e}"}
+        return {"ok": False, "message": f"The smbprotocol library is not installed or could not be loaded: {e}"}
 
     conn, session, tree = None, None, None
     try:
@@ -204,18 +233,4 @@ def test_connection(config: dict) -> dict:
             return {"ok": False, "message": f"Share not found: {config.get('share', '')}"}
         return {"ok": False, "message": error_msg}
     finally:
-        if tree:
-            try:
-                tree.disconnect()
-            except Exception:
-                pass
-        if session:
-            try:
-                session.disconnect()
-            except Exception:
-                pass
-        if conn:
-            try:
-                conn.disconnect()
-            except Exception:
-                pass
+        _disconnect(conn, session, tree)

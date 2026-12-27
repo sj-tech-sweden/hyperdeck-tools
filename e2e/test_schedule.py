@@ -36,3 +36,32 @@ def test_the_event_that_is_due_becomes_active_by_itself(app, one_deck, page):
     expect(page.get_by_text("3 events were imported.")).to_be_visible()
     expect(page.locator("#schedule-matrix-container .schedule-row-item")).to_have_count(3)
     expect(page.locator("#hud-active-title")).to_have_text("Opening")
+
+
+def test_two_people_can_change_the_schedule_at_the_same_time(app, api, one_deck, page, context):
+    first, second = start_time(600), start_time(700)
+    api.post("/api/schedule", json=[
+        {"id": "a", "planned_title": "Opening", "start_time": first},
+        {"id": "b", "planned_title": "Finale", "start_time": second},
+    ]).raise_for_status()
+    colleague = context.new_page()
+    rows = "#schedule-matrix-container .schedule-row-item"
+    for each in (page, colleague):
+        open_app(each, app)
+        expect(each.locator(rows)).to_have_count(2)
+
+    colleague.locator(rows).nth(1).get_by_label("Title").fill("Grand Finale")
+    expect(colleague.locator(".schedule-save-status").first).to_contain_text("Saved")
+    title = page.locator(rows).nth(0).get_by_label("Title")
+    title.fill("Grand Opening")
+    expect(page.get_by_text("Someone else changed the schedule too.")).to_be_visible()
+    expect(page.locator(rows).nth(1).get_by_label("Title")).to_have_value("Grand Finale")
+    expect(title).to_have_value("Grand Opening")
+    expect(title).to_be_focused()
+    assert [event["planned_title"] for event in api.get("/api/schedule").json()] == ["Grand Opening", "Grand Finale"]
+
+
+def test_a_damaged_schedule_is_reported(app, one_deck, tmp_path, page):
+    (tmp_path / "data" / "schedule.json").write_text("[{")
+    open_app(page, app)
+    expect(page.get_by_text("Damaged files cannot be read")).to_contain_text("schedule.json")

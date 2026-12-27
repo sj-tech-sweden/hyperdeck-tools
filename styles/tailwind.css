@@ -52,5 +52,12 @@
   .grid-cols-14 { grid-template-columns: repeat(14, minmax(0, 1fr)); }
 }
 
+/* Fingers need more room than a mouse. Outside the layers, so that it also applies to small buttons. */
+@media (pointer: coarse) {
+  button, select, input:not([type="checkbox"]) { min-height: 40px; }
+  button { min-width: 40px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+}
+
 /* Outside the layers, so that it also applies where a class removes the outline. */
 :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--color-brand-400); outline-offset: 1px; }

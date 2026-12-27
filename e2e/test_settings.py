@@ -41,7 +41,7 @@ def test_choose_a_folder_from_the_list(app, api, folder, page):
 
 def test_change_a_setting_on_the_deck(app, one_deck, page):
     open_app(page, app)
-    deck_card(page, "Camera 1").get_by_role("button", name="Deck settings").click()
+    deck_card(page, "Camera 1").get_by_role("button", name="Settings", exact=True).click()
     dialog = page.locator("#deck-settings-modal")
     expect(dialog.get_by_label("File format")).to_have_value("QuickTimeProRes")
     dialog.get_by_label("File format").select_option("H.264High")
@@ -50,10 +50,33 @@ def test_change_a_setting_on_the_deck(app, one_deck, page):
     assert one_deck.settings["file format"] == "H.264High"
 
 
+def test_settings_are_sent_to_a_recording_deck_only_after_a_question(app, one_deck, page):
+    open_app(page, app)
+    one_deck.press_record()
+    card = deck_card(page, "Camera 1")
+    expect(card.get_by_role("button", name="Recording", exact=True)).to_be_disabled()
+    page.get_by_role("button", name="Settings groups").click()
+    dialog = page.locator("#settings-groups-modal")
+    dialog.get_by_role("checkbox", name="Camera 1").check()
+    dialog.locator("#sg-video-input").fill("HDMI")
+    send = dialog.get_by_role("button", name="Send without saving")
+    question = page.locator("#ask-dialog")
+
+    send.click()
+    expect(question).to_contain_text("Recording now: Camera 1.")
+    question.get_by_role("button", name="Cancel").click()
+    assert one_deck.settings["video input"] == "SDI"
+
+    send.click()
+    question.get_by_role("button", name="Send anyway").click()
+    expect(dialog.get_by_text("Sent to 1/1 decks.")).to_be_visible()
+    assert one_deck.settings["video input"] == "HDMI"
+
+
 def test_a_card_is_only_formatted_after_a_confirmation(app, one_deck, page):
     one_deck.cards["1"]["Clip_0001.mov"] = b"recording"
     open_app(page, app)
-    deck_card(page, "Camera 1").get_by_role("button", name="Deck settings").click()
+    deck_card(page, "Camera 1").get_by_role("button", name="Settings", exact=True).click()
     question = page.locator("#deck-format-confirm-modal")
     page.get_by_role("button", name="Format card").click()
     expect(question.get_by_role("button", name="Format now")).to_be_disabled()

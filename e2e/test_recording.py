@@ -91,6 +91,7 @@ def test_a_missing_folder_is_reported_and_the_recording_can_be_copied_later(app,
     card = deck_card(page, "Camera 1")
     expect(card).to_contain_text("Stopped")
     shutil.rmtree(folder)  # The drive is unplugged.
+    started = datetime.now()
     one_deck.press_record()
     expect(card.get_by_role("button", name="Recording", exact=True)).to_be_disabled()
     one_deck.press_stop()
@@ -98,12 +99,14 @@ def test_a_missing_folder_is_reported_and_the_recording_can_be_copied_later(app,
     assert not folder.exists()
 
     folder.mkdir()
-    card.get_by_role("button", name="Recordings on the deck").click()
+    card.get_by_role("button", name="Recordings", exact=True).click()
     dialog = page.locator("#deck-recordings-modal")
     expect(dialog.get_by_text("Failed", exact=True)).to_be_visible()
-    dialog.get_by_role("button", name="Transfer", exact=True).click()
-    expect(dialog.get_by_text("Transferred as Clip_0001.mov.")).to_be_visible()
-    wait_for_file(folder / "Clip_0001.mov", clip_content(one_deck.host, "Clip_0001.mov"))
+    dialog.get_by_role("button", name="Copy", exact=True).click()
+    # It has the name that it would have had without the problem.
+    expect(dialog.get_by_text(f"Copied as {started:%Y%m%d}_")).to_contain_text("Camera_1.mov")
+    [copy] = folder.iterdir()
+    wait_for_file(copy, clip_content(one_deck.host, "Clip_0001.mov"))
 
 
 def test_a_copy_continues_after_a_power_cut(app, api, deck, folder, page):
@@ -116,7 +119,7 @@ def test_a_copy_continues_after_a_power_cut(app, api, deck, folder, page):
     deck.press_record()
     expect(card.get_by_role("button", name="Recording", exact=True)).to_be_disabled()
     deck.press_stop()
-    expect(card).to_contain_text("Transferring")
+    expect(card).to_contain_text("Copying")
     assert deck.is_sending.wait(20)
 
     app.kill()

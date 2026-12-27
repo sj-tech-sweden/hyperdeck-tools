@@ -106,7 +106,7 @@ class TestStorageTransferQueue:
 
     @pytest.fixture()
     def uploads(self, monkeypatch, tmp_path):
-        """Answers for the next uploads, and the names that were sent."""
+        """What goes wrong with the next uploads (None for nothing), and the names that were sent."""
         from app.backend import storage_plugin_manager as manager
 
         answers, sent = [], []
@@ -114,32 +114,47 @@ class TestStorageTransferQueue:
         monkeypatch.setattr(manager, "RETRY_SECONDS", (0, 0))
         monkeypatch.setattr(manager, "_queue_registry", {})
         monkeypatch.setattr(manager, "load_storage_destinations", lambda: [{"id": "d", "plugin_type": "smb"}])
-        monkeypatch.setattr(manager, "send_file_to_storage", lambda _type, _path, name, _config: (
-            sent.append(name) or answers.pop(0)))
+        monkeypatch.setattr(manager, "test_storage_connection", lambda _type, _config: {"ok": True, "message": ""})
+
+        def _send(_type, _path, name, _config):
+            sent.append(name)
+            if error := answers.pop(0):
+                raise error
+
+        monkeypatch.setattr(manager, "send_file_to_storage", _send)
         return manager, answers, sent
 
-    def test_upload_is_tried_again(self, uploads, tmp_path):
+    def test_upload_is_tried_again(self, uploads, monkeypatch):
         manager, answers, sent = uploads
 
         async def _run():
             queue = manager.get_or_create_queue("d")
-            answers[:] = [False, True]
+            answers[:] = [OSError("no"), None]
             queue.queue_transfer("/x/a.mov", "a.mov")
             await asyncio.gather(*queue._tasks)
             assert (queue.get_status()["completed"], queue.get_status()["failed"]) == (1, 0)
 
-            answers[:] = [False] * 3
+            answers[:] = [OSError("no")] * 3
             queue.queue_transfer("/x/b.mov", "b.mov")
             await asyncio.gather(*queue._tasks)
-            assert queue.get_status()["failed_files"] == ["b.mov"]
+            assert queue.get_status()["failures"] == [{"file": "b.mov", "reason": "no"}]
 
-            answers[:] = [True]
+            # What the connection test says is easier to understand.
+            monkeypatch.setattr(
+                manager, "test_storage_connection", lambda _type, _config: {"ok": False, "message": "No share x"}
+            )
+            answers[:] = [OSError("no")] * 3
+            queue.retry_failed()
+            await asyncio.gather(*queue._tasks)
+            assert queue.get_status()["failures"] == [{"file": "b.mov", "reason": "No share x"}]
+
+            answers[:] = [None]
             assert queue.retry_failed() == 1
             await asyncio.gather(*queue._tasks)
             assert (queue.get_status()["completed"], queue.get_status()["failed"]) == (2, 0)
 
         asyncio.run(_run())
-        assert sent == ["a.mov"] * 2 + ["b.mov"] * 4
+        assert sent == ["a.mov"] * 2 + ["b.mov"] * 7
 
     def test_unfinished_uploads_continue_after_a_restart(self, uploads, tmp_path):
         manager, answers, sent = uploads
@@ -147,7 +162,7 @@ class TestStorageTransferQueue:
         recording.write_bytes(b"x")
 
         async def _run(start):
-            answers[:] = [False] * 3
+            answers[:] = [OSError("no")] * 3
             start()
             await asyncio.gather(*manager.get_or_create_queue("d")._tasks)
 
@@ -176,7 +191,7 @@ class TestNfsMount:
             )
             assert False, "expected RuntimeError"
         except RuntimeError as exc:
-            assert "install nfs-common" in str(exc)
+            assert "Install nfs-common" in str(exc)
 
     def test_ensure_mounted_invokes_mount(self, monkeypatch):
         captured = {}

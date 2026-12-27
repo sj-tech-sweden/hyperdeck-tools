@@ -37,6 +37,9 @@ PASSWORD_ENV = "HYPERDECK_PASSWORD"
 LOGIN_PAGE = program_path("frontend", "login.html")
 
 COOKIE_NAME = "hyperdeck_session"
+# Kept after logging out. It shows that someone has logged in with this browser before.
+BROWSER_COOKIE_NAME = "hyperdeck_browser"
+BROWSER_SECONDS = 365 * 24 * 3600
 SESSION_SECONDS = 30 * 24 * 3600
 OAUTH_STATE_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 8
@@ -146,6 +149,25 @@ def _set_session_cookie(request: Request, response: Response) -> None:
         COOKIE_NAME,
         create_token("session", SESSION_SECONDS),
         max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+
+
+def _browser_id(request: Request) -> str:
+    """Return the ID of a browser that has logged in before, or an empty text."""
+    browser_id, _, token = request.cookies.get(BROWSER_COOKIE_NAME, "").partition(".")
+    return browser_id if browser_id and is_valid_token(token, f"browser:{browser_id}") else ""
+
+
+def _set_login_cookies(request: Request, response: Response) -> None:
+    _set_session_cookie(request, response)
+    browser_id = _browser_id(request) or secrets.token_hex(16)
+    response.set_cookie(
+        BROWSER_COOKIE_NAME,
+        f"{browser_id}.{create_token(f'browser:{browser_id}', BROWSER_SECONDS)}",
+        max_age=BROWSER_SECONDS,
         httponly=True,
         samesite="lax",
         secure=request.url.scheme == "https",
@@ -292,7 +314,9 @@ def _check_new_password(password: str) -> None:
 
 
 async def _check_password(request: Request, password: str) -> None:
-    client = request.client.host if request.client else ""
+    # Behind a proxy or Docker everyone can have the same address. So a browser that has logged in before is
+    # counted on its own, and wrong passwords from others do not lock it out.
+    client = _browser_id(request) or (request.client.host if request.client else "")
     now = time.monotonic()
     for host in [h for h, (_, last) in _failed_logins.items() if now - last > LOCKOUT_SECONDS]:
         del _failed_logins[host]
@@ -325,14 +349,14 @@ async def setup_password(payload: PasswordPayload, request: Request, response: R
         await asyncio.to_thread(set_password, payload.password, only_if_unset=True)
     except PasswordAlreadySetError:
         raise HTTPException(409, "A password has already been set. Reload the page and log in.")
-    _set_session_cookie(request, response)
+    _set_login_cookies(request, response)
     return {"status": "ok"}
 
 
 @router.post("/login")
 async def login(payload: PasswordPayload, request: Request, response: Response) -> dict[str, str]:
     await _check_password(request, payload.password)
-    _set_session_cookie(request, response)
+    _set_login_cookies(request, response)
     return {"status": "ok"}
 
 
@@ -349,7 +373,7 @@ async def change_password(payload: ChangePasswordPayload, request: Request, resp
     _check_new_password(payload.new_password)
     await _check_password(request, payload.current_password)
     await asyncio.to_thread(set_password, payload.new_password)
-    _set_session_cookie(request, response)
+    _set_login_cookies(request, response)
     return {"status": "ok"}
 
 

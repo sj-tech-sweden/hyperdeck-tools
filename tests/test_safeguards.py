@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.backend import core_daemon, server, wp_audit, wp_daemon, wp_server
+from app.backend import auth, core_daemon, server, transfer_log, wp_audit, wp_daemon, wp_server
 from app.backend import storage_plugin_manager as manager
+from app.backend.config_store import read_config
 from app.backend.storage_plugin_manager import SECRET_MASK, restore_saved_secrets
 from app.backend.utils import atomic_json_write
 
@@ -284,3 +285,198 @@ def test_page_may_not_be_shown_inside_another_website(client):
     headers = client.get("/").headers
     assert headers["content-security-policy"] == "frame-ancestors 'self'"
     assert headers["x-content-type-options"] == "nosniff"
+
+
+# --- More uploads ---
+
+
+def test_nfs_upload_leaves_no_half_file(tmp_path, monkeypatch):
+    from app.backend.plugins.storage import nfs
+
+    monkeypatch.setattr(nfs, "ensure_mounted", lambda _config: True)
+    recording, share = tmp_path / "a.mov", tmp_path / "share"
+    recording.write_bytes(b"recording")
+    share.mkdir()
+    config = {"mount_point": str(share), "subfolder": "Day 1"}
+    nfs.send_file(str(recording), "a.mov", config)
+    assert (share / "Day 1" / "a.mov").read_bytes() == b"recording"
+
+    def _connection_lost(_source, target):
+        Path(target).write_bytes(b"rec")
+
+    monkeypatch.setattr("app.backend.utils.shutil.copy2", _connection_lost)
+    with pytest.raises(OSError, match="incomplete"):
+        nfs.send_file(str(recording), "b.mov", config)
+    assert [path.name for path in (share / "Day 1").iterdir()] == ["a.mov"]
+
+
+def test_missing_recording_is_named_as_the_reason(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"The file was not found: .*gone\.mov"):
+        manager.send_file_to_storage("nfs", str(tmp_path / "gone.mov"), "gone.mov", {})
+
+
+# --- Planned playback ---
+
+
+def test_planned_playback_survives_a_restart(client, monkeypatch):
+    later = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
+    assert client.post(f"/api/control/{DECK}/play-schedule", json={"play_at": later}).status_code == 200
+    server._playback_schedule_status.clear()
+    asyncio.run(server.resume_planned_playback())
+    status = client.get(f"/api/control/{DECK}/play-schedule").json()
+    assert (status["state"], status["play_at"]) == ("scheduled", later)
+
+    # The time passes while the program is off.
+    monkeypatch.setattr(server, "PLAYBACK_GRACE_SECONDS", -7200)
+    asyncio.run(server.resume_planned_playback())
+    status = client.get(f"/api/control/{DECK}/play-schedule").json()
+    assert status["state"] == "missed" and "not running" in status["error"]
+    assert read_config(server.PLANNED_PLAYBACK_FILE) == {}
+
+
+# --- Settings while recording ---
+
+
+def test_settings_reach_a_recording_deck_only_after_a_question(client, monkeypatch):
+    sent = []
+
+    async def _send(_host, command, *_args):
+        sent.append(command)
+        return "200 ok\r\n"
+
+    monkeypatch.setattr("app.backend.hyperdeck_control.send_hyperdeck_command", _send)
+    core_daemon.global_deck_state_cache[DECK] = {"transport_status": "Recording"}
+    settings = {"video input": "HDMI"}
+    group = {"name": "G", "targets": [DECK], "settings": settings, "field_keys": ["video input"]}
+    assert client.post("/api/control/settings-groups", json=group).status_code == 200
+    for path, body in (
+        (f"/api/control/{DECK}/configuration", settings),
+        ("/api/control/settings-groups/G/apply", None),
+        ("/api/control/apply-settings", {"targets": [DECK], "settings": settings}),
+    ):
+        answer = client.post(path, json=body)
+        assert answer.status_code == 409 and "Recording now" in answer.json()["detail"]
+    assert sent == []
+    assert client.post("/api/control/settings-groups/G/apply?force=true").json()["success_count"] == 1
+    assert sent
+
+
+# --- Schedule changed by two people ---
+
+
+def _event(event_id, title="", **fields):
+    return {"id": event_id, "planned_title": title or event_id, **fields}
+
+
+def test_both_changes_to_the_schedule_are_kept(client):
+    base = [_event("a", start_time="2026-01-01 10:00"), _event("b"), _event("c")]
+    client.post("/api/schedule", json=base)
+    # Someone else changes the time of a, removes b and adds d.
+    theirs = [_event("a", start_time="2026-01-01 11:00"), _event("c"), _event("d")]
+    client.post("/api/schedule", json={"events": theirs, "base": base})
+    mine = [_event("a", "New title", start_time="2026-01-01 10:00"), _event("b"), _event("e"), _event("c")]
+    answer = client.post("/api/schedule", json={"events": mine, "base": base}).json()
+    assert answer["changed_by_others"] is True
+    assert answer["events"] == client.get("/api/schedule").json()
+    assert answer["events"] == [
+        _event("a", "New title", start_time="2026-01-01 11:00"), _event("e"), _event("c"), _event("d")
+    ]
+    again = client.post("/api/schedule", json={"events": answer["events"], "base": answer["events"]}).json()
+    assert again["changed_by_others"] is False
+
+
+def test_merge_schedules():
+    from app.backend.schedule import merge_schedules
+
+    base = [_event("a"), _event("b"), _event("c")]
+    # An event that I changed is not lost when someone else removes it.
+    assert merge_schedules(base, [_event("a", "A"), *base[1:]], base[1:]) == [_event("a", "A"), *base[1:]]
+    # What I remove is gone, and my order is kept.
+    assert merge_schedules(base, [_event("c"), _event("a")], [*base, _event("d")]) == [
+        _event("c"), _event("d"), _event("a")
+    ]
+    # Two people add an event with the same ID.
+    assert merge_schedules([], [_event("n", "Mine")], [_event("n", "Theirs")]) == [
+        _event("n_2", "Mine"), _event("n", "Theirs")
+    ]
+    # Each changes another part of the slate.
+    assert merge_schedules(
+        [_event("a", slate_metadata={"reel": "1"})],
+        [_event("a", slate_metadata={"reel": "2"})],
+        [_event("a", slate_metadata={"reel": "1", "take": "4"})],
+    ) == [_event("a", slate_metadata={"reel": "2", "take": "4"})]
+
+
+# --- Damaged files ---
+
+
+def test_page_learns_which_files_are_damaged(monkeypatch, tmp_path):
+    from app.backend.utils import damaged_data_files
+
+    monkeypatch.setenv("HYPERDECK_DATA_DIR", str(tmp_path))
+    (tmp_path / "schedule.json").write_text("[{")
+    (tmp_path / "config.json").write_text("{}")
+    assert damaged_data_files() == ["schedule.json"]
+
+
+# --- Names of recordings copied by hand ---
+
+
+def _name_by_hand(client, monkeypatch, ended_at, clips=""):
+    async def _send(*_args):
+        return f"205 clips info:\r\nclip count: 1\r\n{clips}\r\n"
+
+    monkeypatch.setattr("app.backend.hyperdeck_control.send_hyperdeck_command", _send)
+    monkeypatch.setattr(core_daemon, "recording_end_time", lambda *_args: ended_at)
+    answer = client.post(f"/api/control/{DECK}/transfer-preview", json={"remote_filename": "Clip 1.mov"})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["resolved_local_filename"]
+
+
+def test_recording_copied_by_hand_is_named_by_the_template(client, monkeypatch, tmp_path):
+    client.post("/api/config", json={
+        "hyperdecks": {"Cam 1": DECK}, "destinations": [str(tmp_path)],
+        "filename_template": "{year}{month}{day}/{planned_title}{ext}",
+    })
+    client.post("/api/schedule", json=[
+        _event("a", "Concert", start_time="2026-05-01 19:00"), _event("b", "Party", start_time="2026-05-01 20:30")
+    ])
+    ended_at = datetime(2026, 5, 1, 20, 10)
+    length = "1: Clip 1.mov 00:00:00:00 01:15:00:00"
+    assert _name_by_hand(client, monkeypatch, ended_at, length) == "20260501/Concert.mov"
+    # Without its length, the event is not certain.
+    assert _name_by_hand(client, monkeypatch, ended_at) == "20260501_2010_Cam_1.mov"
+    assert _name_by_hand(client, monkeypatch, datetime(2026, 5, 3, 9, 0), length) == "20260503_0745_Cam_1.mov"
+    assert _name_by_hand(client, monkeypatch, None) == "Clip 1.mov"
+
+    # An automatic copy that failed has already named it.
+    transfer_log.log_transfer_start(DECK, "1", "Clip 1.mov", "Chosen by hand.mov")
+    transfer_log.log_transfer_failed(DECK, "1", "Clip 1.mov")
+    assert _name_by_hand(client, monkeypatch, datetime.now()) == "Chosen by hand.mov"
+    # A year later the deck uses that name for another recording.
+    assert _name_by_hand(client, monkeypatch, datetime(2026, 5, 3, 9, 0)) == "20260503_0900_Cam_1.mov"
+
+    for outside in ("../x.mov", "/etc/x.mov"):
+        body = {"remote_filename": "Clip 1.mov", "local_filename": outside}
+        assert client.post(f"/api/control/{DECK}/transfer-recording", json=body).status_code == 400
+
+
+# --- Wrong passwords ---
+
+
+@pytest.mark.real_login
+def test_wrong_passwords_do_not_lock_out_a_known_browser(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth, "AUTH_FILE", str(tmp_path / "auth.json"))
+    monkeypatch.setattr(auth, "_failed_logins", {})
+    auth.set_password("right-password")
+    known, stranger = TestClient(server.app), TestClient(server.app)
+    assert known.post("/api/auth/login", json={"password": "right-password"}).status_code == 200
+    known.post("/api/auth/logout")
+    answers = [stranger.post("/api/auth/login", json={"password": "wrong"}).status_code for _ in range(6)]
+    assert answers == [403] * 5 + [429]
+    assert known.post("/api/auth/login", json={"password": "right-password"}).status_code == 200
+    # A known browser is limited too, and a made-up cookie does not help.
+    answers = [known.post("/api/auth/login", json={"password": "wrong"}).status_code for _ in range(6)]
+    assert answers == [403] * 5 + [429]
+    stranger.cookies.set(auth.BROWSER_COOKIE_NAME, "abc.99999999999.made-up")
+    assert stranger.post("/api/auth/login", json={"password": "right-password"}).status_code == 429
