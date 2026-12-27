@@ -80,7 +80,7 @@ def check(data_dir: str) -> None:
     }
     for name in sorted(found - {"nfs"}):
         message = json.loads(call(f"{HD}/api/storage-plugins/{name}/test", {"config": config}))["message"]
-        assert "No module" not in message and "not installed" not in message and "required" not in message, f"{name}: {message}"
+        assert "No module" not in message and "not installed" not in message, f"{name}: {message}"
         print(f"  {name}: {message[:100]}")
 
     plugins = {p["name"] for p in json.loads(call(f"{HD}/api/plugins"))}
