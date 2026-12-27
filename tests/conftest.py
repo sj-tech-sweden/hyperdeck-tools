@@ -12,6 +12,13 @@ def logged_in(request, monkeypatch):
         monkeypatch.setattr("app.backend.auth.create_token", lambda *_args: "test")
 
 
+@pytest.fixture(autouse=True)
+def own_data_files(monkeypatch, tmp_path):
+    """Keep what tests plan and copy out of the real data folder."""
+    monkeypatch.setattr("app.backend.server.PLANNED_PLAYBACK_FILE", str(tmp_path / "planned_playback.json"))
+    monkeypatch.setattr("app.backend.transfer_log.TRANSFERS_FILE", str(tmp_path / "transfers.json"))
+
+
 @pytest.fixture()
 def tmp_data_dir(tmp_path):
     """Provide a temp directory and patch module-level file paths."""

@@ -178,7 +178,7 @@ def test_page_learns_the_ports(monkeypatch, app, name):
     info = json.loads(body.removeprefix("window.HYPERDECK_TOOLS = ").rstrip().rstrip(";"))
     version = info.pop("version")
     assert version == app_version() != ""
-    assert info == {"service": name, "hyperdeckPort": "9001", "webPresenterPort": "9002"}
+    assert info == {"service": name, "hyperdeckPort": "9001", "webPresenterPort": "9002", "damagedFiles": []}
 
 
 def test_copies_go_into_subfolders_of_every_destination(tmp_path):
@@ -215,7 +215,7 @@ def two_stages(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "SCHEDULE_FILE", str(tmp_path / "schedule.json"))
     monkeypatch.setattr(server, "ACTIVE_EVENT_FILE", str(tmp_path / "active.json"))
     now = datetime.now()
-    server.save_schedule([
+    server.schedule_store.save_schedule(server.SCHEDULE_FILE, [
         {"id": "a", "planned_title": "Main show", "stage": "Main", "start_time": now.strftime("%Y-%m-%d %H:%M")},
         {"id": "b", "planned_title": "Youth show", "stage": "Youth",
          "start_time": (now + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")},
@@ -248,7 +248,7 @@ def test_recording_keeps_the_event_it_started_with(two_stages):
     schedule = server.load_schedule()
     schedule[0].update(start_time="2020-01-01 10:00", planned_title="Main show, corrected")
     schedule[1]["stage"] = "Main"
-    server.save_schedule(schedule)
+    server.schedule_store.save_schedule(server.SCHEDULE_FILE, schedule)
     assert server.event_for_deck(two_stages, "M")["id"] == "b"
     assert cd._title_at_stop(two_stages, "M", runtime) == "Main show, corrected"
     server.save_active_event({"id": "b", "planned_title": "Youth show", "chosen_over": ["a", "b"]})
@@ -263,5 +263,6 @@ def test_new_title_reaches_the_active_event(two_stages):
 
 
 def test_events_do_not_share_an_id():
-    rows = server.normalize_schedule_payload([{"planned_title": t, "start_time": "10:00"} for t in "ABC"])
+    events = [{"planned_title": title, "start_time": "10:00"} for title in "ABC"]
+    rows = server.schedule_store.normalize_schedule_payload(events)
     assert [row["id"] for row in rows] == ["10:00", "10:00_2", "10:00_3"]

@@ -30,8 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.backend.storage_plugin_manager import (
     load_storage_destinations,
-    test_storage_connection,
     send_file_to_storage,
+    test_storage_connection,
 )
 
 
@@ -62,9 +62,11 @@ def main() -> int:
             local_path = tf.name
         remote_name = f"storage_test_{int(time.time())}.txt"
 
-        ok = send_file_to_storage(plugin_type, local_path, remote_name, config)
-        print(f"send_file: {'OK' if ok else 'FAILED'} -> {remote_name}")
-        if not ok:
+        try:
+            send_file_to_storage(plugin_type, local_path, remote_name, config)
+            print(f"send_file: OK -> {remote_name}")
+        except Exception as exc:
+            print(f"send_file: FAILED -> {remote_name}: {exc}")
             failures += 1
 
         os.unlink(local_path)

@@ -207,7 +207,7 @@ def _stop(destinations, before=None):
 def test_missing_destination_ends_with_a_visible_error(ftp, deck_state):
     _stop(["/nonexistent/drive"], {})
     assert deck_state["deck"]["is_transferring"] is False
-    assert deck_state["deck"]["status"] == "Transfer Failed"
+    assert deck_state["deck"]["status"] == "Copy failed"
     assert "folder not found" in deck_state["deck"]["transfer_error"]
 
 
@@ -224,7 +224,7 @@ def test_unexpected_error_does_not_leave_deck_transferring(ftp, deck_state, dirs
 
 def test_partial_copy_is_shown_as_incomplete(ftp, deck_state, dirs):
     _stop([dirs[0], "/nonexistent/drive"], {})
-    assert deck_state["deck"]["status"] == "Transfer Incomplete"
+    assert deck_state["deck"]["status"] == "Copy incomplete"
     assert len(os.listdir(dirs[0])) == 1
 
 

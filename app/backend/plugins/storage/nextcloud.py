@@ -10,7 +10,6 @@ Setup:
 """
 
 import logging
-import os
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -67,111 +66,38 @@ def _get_webdav_url(config: dict, remote_name: str = "") -> str:
     return f"{server_url}/remote.php/dav/files/" + "/".join(quote(part) for part in parts if part)
 
 
+_UPLOAD_ERRORS = {
+    401: "Authentication failed (401). Check the username and the app password.",
+    403: "Access denied (403). The account may not upload to this folder.",
+    404: "Not found (404). Check the server URL.",
+    413: "The file is larger than the Nextcloud server allows (413).",
+    507: "The Nextcloud account has no space left (507).",
+}
+
+
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured Nextcloud server via WebDAV."""
-    if not os.path.exists(local_path):
-        logger.error("Nextcloud upload: source file does not exist: %s", local_path)
-        return False
+    import requests
 
     validation_error = _validate_config(config)
     if validation_error:
-        logger.error("Nextcloud upload: config error: %s", validation_error)
-        return False
+        raise ValueError(validation_error)
 
-    try:
-        import requests
-        from requests.exceptions import ConnectionError, SSLError, Timeout
-    except ImportError:
-        logger.error("Nextcloud upload: 'requests' library not installed")
-        return False
-
-    username = config.get("username", "")
-    password = config.get("password", "")
-
-    try:
-        _create_folder(config, (username, password))
-        url = _get_webdav_url(config, remote_name)
-        file_size = os.path.getsize(local_path)
-        logger.info("Nextcloud upload: %s -> %s (%d bytes)", os.path.basename(local_path), url, file_size)
-
-        with open(local_path, "rb") as f:
-            resp = requests.put(
-                url,
-                auth=(username, password),
-                headers={"Content-Type": "application/octet-stream"},
-                data=f,
-                timeout=300,
-            )
-
-        if resp.status_code in (201, 204):
-            logger.info("Nextcloud upload OK: %s", remote_name)
-            return True
-
-        if resp.status_code == 401:
-            logger.error(
-                "Nextcloud upload: authentication failed (401). "
-                "Make sure you are using an app password (Settings > Security > App passwords), "
-                "not your regular login password."
-            )
-            return False
-        if resp.status_code == 403:
-            logger.error(
-                "Nextcloud upload: access denied (403). "
-                "WebDAV may be disabled on this server, or your account lacks upload permissions. "
-                "Check with your Nextcloud administrator."
-            )
-            return False
-        if resp.status_code == 404:
-            logger.error(
-                "Nextcloud upload: not found (404). "
-                "Check that the server URL is correct (e.g. https://cloud.example.com) "
-                "and that WebDAV is enabled on the server."
-            )
-            return False
-        if resp.status_code == 413:
-            logger.error(
-                "Nextcloud upload: file too large (413). "
-                "The file exceeds the server upload limit. "
-                "Check Nextcloud's upload_max_filesize setting."
-            )
-            return False
-        if resp.status_code == 507:
-            logger.error(
-                "Nextcloud upload: insufficient storage (507). "
-                "The Nextcloud account has run out of storage space."
-            )
-            return False
-
-        logger.error("Nextcloud upload: unexpected status %d: %s", resp.status_code, resp.text[:200])
-        return False
-
-    except SSLError as e:
-        logger.error(
-            "Nextcloud upload: SSL certificate error. "
-            "The server needs a certificate that this computer trusts. "
-            "Error: %s", e
+    auth = (config.get("username", ""), config.get("password", ""))
+    _create_folder(config, auth)
+    with open(local_path, "rb") as f:
+        resp = requests.put(
+            _get_webdav_url(config, remote_name),
+            auth=auth,
+            headers={"Content-Type": "application/octet-stream"},
+            data=f,
+            timeout=300,
         )
-        return False
-    except ConnectionError as e:
-        server_url = config.get("server_url", "").strip()
-        logger.error(
-            "Nextcloud upload: could not connect to %s. "
-            "Check that the server is running and reachable. "
-            "If behind a firewall, ensure ports 443 (HTTPS) or 80 (HTTP) are open. Error: %s",
-            server_url, e,
+    if resp.status_code not in (201, 204):
+        raise RuntimeError(
+            _UPLOAD_ERRORS.get(resp.status_code, f"Unexpected response from server: HTTP {resp.status_code}")
         )
-        return False
-    except Timeout:
-        server_url = config.get("server_url", "").strip()
-        logger.error(
-            "Nextcloud upload: connection to %s timed out. "
-            "The server may be slow or unreachable. Check network connectivity.",
-            server_url,
-        )
-        return False
-    except Exception as e:
-        logger.exception("Nextcloud upload: unexpected error: %s", e)
-        return False
+    return True
 
 
 def test_connection(config: dict) -> dict:
@@ -184,7 +110,7 @@ def test_connection(config: dict) -> dict:
         import requests
         from requests.exceptions import ConnectionError, SSLError, Timeout
     except ImportError:
-        return {"ok": False, "message": "The 'requests' library is not installed. Contact your server administrator."}
+        return {"ok": False, "message": "The 'requests' library is not installed."}
 
     server_url = config.get("server_url", "").strip().rstrip("/")
     username = config.get("username", "")

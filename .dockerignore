@@ -24,6 +24,9 @@ app/backend/config.json.lock
 app/backend/auth.json
 app/backend/auth.json.lock
 app/backend/schedule.json
+app/backend/schedule.json.lock
+app/backend/planned_playback.json
+app/backend/planned_playback.json.lock
 app/backend/active_event.json
 app/backend/active_stream.json
 app/backend/stream_profiles.json

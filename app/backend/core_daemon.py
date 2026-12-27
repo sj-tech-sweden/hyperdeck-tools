@@ -15,6 +15,7 @@ from typing import Any
 
 from app.backend.hyperdeck_control import parse_deck_host_port, parse_hyperdeck_response, send_hyperdeck_command
 from app.backend.paths import data_path
+from app.backend.utils import PARTIAL_SUFFIX, copy_verified, remove_quietly
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,6 @@ _runtime_state: dict[str, dict[str, Any]] = {}
 _background_tasks: set[asyncio.Task] = set()
 
 VIDEO_EXTENSIONS = (".mov", ".mp4", ".mxf")
-PARTIAL_SUFFIX = ".part"
 # How long to wait between two listings, to see which clips are still being written.
 GROWTH_CHECK_SECONDS = 1.0
 
@@ -382,7 +382,7 @@ class TransferResult:
             return ""
         reasons = "; ".join(f"{dest}: {reason}" for dest, reason in self.failed.items())
         prefix = f"Copied to {', '.join(self.completed)}, but not to all folders." if self.completed \
-            else "Transfer failed."
+            else "The copy failed."
         return f"{prefix} {reasons or 'No destination folders configured.'}"
 
 
@@ -402,13 +402,6 @@ def _make_subfolder(dest: str, local_filename: str) -> None:
         os.makedirs(os.path.join(dest, subfolder), exist_ok=True)
 
 
-def _remove_quietly(path: str) -> None:
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
 def _has_complete_file(path: str, size: int | None) -> bool:
     return size is not None and os.path.isfile(path) and os.path.getsize(path) == size
 
@@ -420,15 +413,7 @@ def _copy_verified(source: str, dest: str, local_filename: str) -> None:
         return
     _check_destination(dest, size)
     _make_subfolder(dest, local_filename)
-    partial = target + PARTIAL_SUFFIX
-    try:
-        shutil.copy2(source, partial)
-        if os.path.getsize(partial) != size:
-            raise OSError("copy is incomplete")
-        os.replace(partial, target)
-    except Exception:
-        _remove_quietly(partial)
-        raise
+    copy_verified(source, target)
 
 
 def _download_verified(ftp: ftplib.FTP, remote_filename: str, size: int | None, target: str, on_progress) -> None:
@@ -449,7 +434,7 @@ def _download_verified(ftp: ftplib.FTP, remote_filename: str, size: int | None, 
             raise OSError("the deck sent an empty file")
         os.replace(partial, target)
     except Exception:
-        _remove_quietly(partial)
+        remove_quietly(partial)
         raise
 
 
@@ -603,6 +588,22 @@ def _list_recordings_from_ftp_sync(host: str, slot_id: str) -> list[dict[str, An
     return recordings
 
 
+def recording_end_time(host: str, slot_id: str, remote_filename: str) -> datetime.datetime | None:
+    """Ask the deck when a recording was finished, in local time. None if it does not tell."""
+    ftp = None
+    try:
+        ftp = _open_deck_ftp(host, slot_id, timeout=15)
+        stamp = ftp.sendcmd(f"MDTM {remote_filename}").split()[-1][:14]
+        modified = datetime.datetime.strptime(stamp, "%Y%m%d%H%M%S")
+    except (OSError, EOFError, ftplib.Error, ValueError, IndexError):
+        return None
+    finally:
+        _close_ftp(ftp)
+    # The FTP standard says UTC. A time that has not come yet shows that this deck sends its local time.
+    local = modified.replace(tzinfo=datetime.UTC).astimezone().replace(tzinfo=None)
+    return modified if local > datetime.datetime.now() + datetime.timedelta(minutes=5) else local
+
+
 async def list_recordings_from_deck(host: str, slot_id: str = "1") -> list[dict[str, Any]]:
     return await asyncio.to_thread(_list_recordings_from_ftp_sync, host, slot_id)
 
@@ -657,7 +658,7 @@ async def _trigger_transfer_for_stop(
         await _transfer_recorded_clips(deck_name, host, slot_id, started_at, config, clips_before, title)
     except Exception as exc:
         logger.exception("Transfer from %s failed", host)
-        _finish_transfer(host, "Transfer Failed", f"Transfer failed: {exc}")
+        _finish_transfer(host, "Copy failed", f"The copy failed: {exc}")
     finally:
         runtime["is_transferring"] = False
 
@@ -706,8 +707,8 @@ async def _transfer_recorded_clips(
     if not clips:
         _finish_transfer(
             host,
-            "Transfer Failed (No Clip Found)",
-            f"No new clip was found in slot {slot_id} after recording. Check the deck and transfer it manually.",
+            "Copy failed (no clip found)",
+            f"No new clip was found in slot {slot_id} after recording. Check the deck and copy it by hand.",
         )
         return
     if not certain:
@@ -740,7 +741,7 @@ async def _transfer_recorded_clips(
         if not result.ok:
             errors.append(f"{clip}: {result.error_summary()}")
     if errors and len(clips) > 1:
-        _finish_transfer(host, "Transfer Incomplete", " ".join(errors))
+        _finish_transfer(host, "Copy incomplete", " ".join(errors))
 
 
 async def run_transfer(
@@ -762,7 +763,7 @@ async def run_transfer(
         **current,
         "name": deck_name,
         "connected": True,
-        "status": "Transferring",
+        "status": "Copying",
         "transport_status": current.get("transport_status", "Stopped"),
         "progress": 0,
         "file": local_filename,
@@ -787,7 +788,7 @@ async def run_transfer(
             state = dict(global_deck_state_cache.get(host, {}))
             state["progress"] = pct
             state["file"] = local_filename
-            state["status"] = f"Transferring ({pct}%)"
+            state["status"] = f"Copying ({pct}%)"
             state["is_transferring"] = True
             state["transfer_eta_seconds"] = eta_seconds
             global_deck_state_cache[host] = state
@@ -806,10 +807,10 @@ async def run_transfer(
 
     if result.ok:
         runtime["transfer_progress"] = 100
-        _finish_transfer(host, "Transfer Complete")
+        _finish_transfer(host, "Copied")
         log_transfer_complete(host, slot_id, latest_file, local_filename, result.completed)
     else:
-        status = "Transfer Incomplete" if result.completed else "Transfer Failed"
+        status = "Copy incomplete" if result.completed else "Copy failed"
         _finish_transfer(host, status, result.error_summary())
         log_transfer_failed(host, slot_id, latest_file, result.completed)
     if result.completed:
@@ -1032,7 +1033,7 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
     transfer_file = str(runtime.get("transfer_file", "") or "")
     transfer_eta_seconds = runtime.get("transfer_eta_seconds")
     if is_transferring:
-        status_display = f"Transferring ({max(0, min(100, transfer_progress))}%)"
+        status_display = f"Copying ({max(0, min(100, transfer_progress))}%)"
 
     global_deck_state_cache[host] = {
         "name": deck_name,

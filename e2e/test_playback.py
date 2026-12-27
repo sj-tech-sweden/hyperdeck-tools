@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 
 def test_upload_a_file_and_play_it(app, one_deck, page):
     open_app(page, app)
-    deck_card(page, "Camera 1").get_by_role("button", name="Recordings on the deck").click()
+    deck_card(page, "Camera 1").get_by_role("button", name="Recordings", exact=True).click()
     dialog = page.locator("#deck-recordings-modal")
     expect(dialog.get_by_text("No recordings found in this slot.")).to_be_visible()
     dialog.get_by_label("Upload playback file").set_input_files(

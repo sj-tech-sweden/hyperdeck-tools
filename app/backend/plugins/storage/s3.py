@@ -5,7 +5,6 @@ Requires the 'boto3' package to be installed.
 """
 
 import logging
-import os
 
 logger = logging.getLogger(__name__)
 
@@ -46,25 +45,15 @@ def _get_s3_client(config: dict):
 
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured S3 bucket."""
-    if not os.path.exists(local_path):
-        return False
-
     bucket = config.get("bucket", "")
     if not bucket:
-        return False
+        raise ValueError("No bucket configured.")
 
     prefix = config.get("prefix", "").strip().strip("/")
     key = f"{prefix}/{remote_name}" if prefix else remote_name
 
-    try:
-        client = _get_s3_client(config)
-        client.upload_file(local_path, bucket, key)
-        return True
-    except ImportError:
-        raise
-    except Exception as e:
-        logger.error("S3 upload failed: %s -> s3://%s/%s: %s", local_path, bucket, key, e)
-        return False
+    _get_s3_client(config).upload_file(local_path, bucket, key)
+    return True
 
 
 def test_connection(config: dict) -> dict:

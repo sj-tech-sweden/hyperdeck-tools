@@ -91,7 +91,9 @@ Upload a local file to the storage backend.
 - **`local_path`** (`str`): Absolute path to the local file to upload.
 - **`remote_name`** (`str`): The filename to use on the remote side (e.g., `"20260715_1930_MainStage.mov"`).
 - **`config`** (`dict`): The configuration dict from `PLUGIN_CONFIG_FIELDS` values entered by the user.
-- **Returns** (`bool`): `True` on success, `False` on failure.
+- **Returns** (`bool`): `True` on success. If the upload fails, raise an error with a message that the user can
+  understand, because it is shown next to the file under Settings. Do not catch it to return `False`.
+- Write the file under another name first, such as `<name>.part`, if others could otherwise see half a file.
 
 ```python
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:

@@ -12,7 +12,7 @@ import re
 import tempfile
 import uuid
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -20,12 +20,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from app.backend import auth
+from app.backend import schedule as schedule_store
 from app.backend.auth import AccessMiddleware
 from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, split_host_port, update_config
 from app.backend.hyperdeck_control import HYPERDECK_PORT
 from app.backend.paths import data_path, program_path
-from app.backend.schedule import normalize_schedule_payload, sanitize_slate_settings
+from app.backend.schedule import sanitize_slate_settings
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import app_version, restrict_data_file_permissions, service_info_script, setup_logging
 from app.backend.utils import atomic_json_write as _atomic_json_write
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI):
     from app.backend.storage_plugin_manager import resume_unfinished_uploads
     restrict_data_file_permissions()
     resume_unfinished_uploads()
+    await resume_planned_playback()
     start_background_monitor()
     resume_interrupted_transfers()
     yield
@@ -165,6 +167,9 @@ def load_model_capability_profiles() -> dict[str, dict[str, list[str]]]:
 
 _playback_schedule_tasks: dict[str, asyncio.Task] = {}
 _playback_schedule_status: dict[str, dict[str, Any]] = {}
+PLANNED_PLAYBACK_FILE = data_path("planned_playback.json")
+# How late a planned playback may still start.
+PLAYBACK_GRACE_SECONDS = 60
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
@@ -316,6 +321,16 @@ def _is_recording(host: str) -> bool:
 def _refuse_while_recording(host: str) -> None:
     if _is_recording(host):
         raise HTTPException(status_code=409, detail="The deck is recording. Try again when it has stopped.")
+
+
+async def _refuse_settings_while_recording(hosts: list[str], force: bool) -> None:
+    decks = {host: name for name, host in (await _load_all_deck_hosts()).items()}
+    recording = [str(decks.get(host, host)) for host in hosts if _is_recording(host)]
+    if recording and not force:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Recording now: {', '.join(recording)}. New settings can disturb the recording.",
+        )
 
 
 async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> tuple[dict[str, list[str]], str]:
@@ -549,17 +564,8 @@ async def set_active_metadata_context(event: dict):
 
 
 # --- Schedule Database Operations ---
-def load_schedule():
-    if os.path.exists(SCHEDULE_FILE):
-        try:
-            with open(SCHEDULE_FILE, 'r', encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
-
-def save_schedule(data):
-    _atomic_json_write(SCHEDULE_FILE, data)
+def load_schedule() -> list[dict[str, Any]]:
+    return schedule_store.load_schedule(SCHEDULE_FILE)
 
 def read_plugin_manifest(plugin_name: str) -> dict[str, Any]:
     plugin_path = os.path.join(PLUGINS_DIR, f"{plugin_name}.py")
@@ -812,9 +818,9 @@ def resolve_deck_stage(config: dict[str, Any], deck_name: str) -> str:
     return str(config.get("global_stage", "")).strip()
 
 def build_deck_schedule_resolution(
-    config: dict[str, Any], deck_name: str, schedule: list[dict[str, Any]]
+    config: dict[str, Any], deck_name: str, schedule: list[dict[str, Any]], now: datetime | None = None
 ) -> dict[str, Any]:
-    now = datetime.now()
+    now = now or datetime.now()
     drift_minutes = int(config.get("schedule_max_drift_minutes", 45))
     deck_stage = resolve_deck_stage(config, deck_name)
 
@@ -914,9 +920,13 @@ async def get_schedule():
     return load_schedule()
 
 @app.post("/api/schedule")
-async def update_schedule(data: list[dict]):
-    save_schedule(normalize_schedule_payload(data))
-    return {"status": "success"}
+def update_schedule(payload: list[dict[str, Any]] | dict[str, Any]):
+    """Save the schedule. See ``schedule.save_schedule`` for what ``base`` does."""
+    try:
+        events, base = schedule_store.read_schedule_request(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"status": "success", **schedule_store.save_schedule(SCHEDULE_FILE, events, base)}
 
 
 # --- Plugin Extensibility System ---
@@ -948,7 +958,7 @@ async def _run_plugin(plugin_name: str, payload: dict[str, Any]) -> dict[str, An
         module = load_plugin_module(plugin_name)
 
         if not hasattr(module, 'scrape'):
-            raise HTTPException(status_code=422, detail="Plugin is missing standard execution hook rule.")
+            raise HTTPException(status_code=422, detail="The plugin has no scrape() function.")
 
         scrape_fn = module.scrape
         scrape_signature = inspect.signature(scrape_fn)
@@ -965,8 +975,7 @@ async def _run_plugin(plugin_name: str, payload: dict[str, Any]) -> dict[str, An
             if not isinstance(scraped_data, list):
                 raise HTTPException(status_code=422, detail="Plugin scrape() must return a list of event objects.")
 
-            normalized = normalize_schedule_payload(scraped_data)
-            save_schedule(normalized)
+            normalized = schedule_store.save_schedule(SCHEDULE_FILE, scraped_data)["events"]
             return {
                 "status": "success",
                 "items_synced": len(normalized),
@@ -1123,7 +1132,7 @@ async def list_sharepoint_sites(payload: dict[str, Any]):
         try:
             token = await asyncio.to_thread(_get_access_token, config)
         except Exception as e:
-            return {"ok": False, "error": f"Failed to acquire token: {e}", "sites": []}
+            return {"ok": False, "error": f"Microsoft refused the sign-in: {e}", "sites": []}
         try:
             sites = await asyncio.to_thread(_list_sites, token)
             return {"ok": True, "sites": sites}
@@ -1479,26 +1488,9 @@ async def _apply_settings_to_host(host: str, settings: dict[str, Any]) -> dict[s
 
 
 async def _run_scheduled_playback(host: str, play_at_iso: str, cue_clip_id: str = "") -> None:
-    status = _playback_schedule_status.setdefault(host, {})
-    status.update({
-        "host": host,
-        "play_at": play_at_iso,
-        "cue_clip_id": cue_clip_id,
-        "state": "scheduled",
-        "last_response": "",
-        "error": "",
-    })
-
-    try:
-        # astimezone() reads a value without an offset as local time.
-        run_at = datetime.fromisoformat(play_at_iso).astimezone()
-    except (ValueError, OverflowError, OSError):
-        status.update({"state": "failed", "error": "Invalid ISO datetime for play_at."})
-        return
-
-    delay = (run_at - datetime.now().astimezone()).total_seconds()
-    if delay > 0:
-        await asyncio.sleep(delay)
+    status = _playback_schedule_status[host]
+    await asyncio.sleep(max(0.0, -_seconds_late(play_at_iso)))
+    await asyncio.to_thread(_save_planned_playback, host, None)
 
     try:
         await _cue_and_play(host, cue_clip_id, status)
@@ -1507,6 +1499,66 @@ async def _run_scheduled_playback(host: str, play_at_iso: str, cue_clip_id: str 
     except Exception as exc:
         logger.exception("Scheduled playback failed on %s", host)
         status.update({"state": "failed", "error": str(exc)})
+
+
+def _save_planned_playback(host: str, plan: dict[str, str] | None) -> None:
+    """Keep the plan of a deck for the next start of the program, or forget it."""
+
+    def _save(plans: dict[str, Any]) -> None:
+        plans.pop(host, None)
+        if plan:
+            plans[host] = plan
+
+    try:
+        update_config(PLANNED_PLAYBACK_FILE, _save)
+    except (OSError, ConfigUnreadableError) as exc:
+        logger.warning("Could not save the planned playback: %s", exc)
+
+
+async def resume_planned_playback() -> None:
+    """Plan again what was planned when the program stopped. What should have started since then is not played."""
+    try:
+        plans = read_config(PLANNED_PLAYBACK_FILE)
+        decks = (await _load_all_deck_hosts()).values()
+    except ConfigUnreadableError as exc:
+        logger.warning("The planned playback is lost: %s", exc)
+        return
+    for host, plan in plans.items():
+        if host not in decks:
+            _save_planned_playback(host, None)
+        elif _seconds_late(plan["play_at"]) >= PLAYBACK_GRACE_SECONDS:
+            _save_planned_playback(host, None)
+            logger.warning("Planned playback on %s at %s was missed", host, plan["play_at"])
+            _playback_schedule_status[host] = {
+                "host": host,
+                "play_at": plan["play_at"],
+                "cue_clip_id": plan["clip_id"],
+                "state": "missed",
+                "last_response": "",
+                "error": "HyperDeck Tools was not running at that time, so nothing was played.",
+            }
+        else:
+            _plan_playback(host, plan["play_at"], plan["clip_id"])
+
+
+def _seconds_late(play_at: str) -> float:
+    # astimezone() reads a value without an offset as local time.
+    return (datetime.now().astimezone() - datetime.fromisoformat(play_at).astimezone()).total_seconds()
+
+
+def _plan_playback(host: str, play_at: str, cue_clip_id: str) -> None:
+    old_task = _playback_schedule_tasks.get(host)
+    if old_task and not old_task.done():
+        old_task.cancel()
+    _playback_schedule_status[host] = {
+        "host": host,
+        "play_at": play_at,
+        "cue_clip_id": cue_clip_id,
+        "state": "scheduled",
+        "last_response": "",
+        "error": "",
+    }
+    _playback_schedule_tasks[host] = asyncio.create_task(_run_scheduled_playback(host, play_at, cue_clip_id))
 
 
 async def _cue_and_play(host: str, cue_clip_id: str, status: dict[str, Any]) -> None:
@@ -1678,39 +1730,94 @@ async def list_deck_slots(host: str):
     }
 
 
-@app.post("/api/control/{host}/transfer-recording")
-async def transfer_deck_recording(host: str, payload: dict[str, Any]):
-    """Manually transfer a selected recording from HyperDeck FTP storage to configured destinations."""
-    await _validate_deck_host(host)
+async def _name_for_recording(
+    config: dict[str, Any], deck_name: str, host: str, slot_id: str, remote_filename: str
+) -> tuple[str, bool]:
+    """Name a recording that is copied by hand like one that is copied automatically.
 
+    Also returns whether the name already belongs to this recording, because copying it failed before.
+    """
+    from app.backend.core_daemon import generate_target_filename, recording_end_time
+    from app.backend.hyperdeck_control import send_hyperdeck_command
+    from app.backend.transfer_log import failed_transfer
+
+    ended_at = await asyncio.to_thread(recording_end_time, host, slot_id, remote_filename)
+    failed = failed_transfer(host, slot_id, remote_filename)
+    # Decks use the same names again on an empty card, so an old entry can be about another recording.
+    if failed and abs(datetime.fromisoformat(failed["timestamp"]) - (ended_at or datetime.now())) < timedelta(days=1):
+        return failed["local_filename"], True
+    if ended_at is None:
+        return remote_filename, False
+
+    # The event is the one that was due when the recording started, so its length must be known.
+    length = None
+    try:
+        clips = _parse_clips_get_response(await send_hyperdeck_command(host, "clips get"))
+        label = next((clip["label"] for clip in clips if clip["name"] == remote_filename), "")
+        if match := re.search(r"(\d+):(\d\d):(\d\d)[:;.]\d+$", label):
+            hours, minutes, seconds = map(int, match.groups())
+            length = timedelta(hours=hours, minutes=minutes, seconds=seconds)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not read the clip list of %s: %s", host, exc)
+    started_at = ended_at - (length or timedelta(0))
+    event = None
+    if length is not None:
+        event = build_deck_schedule_resolution(config, deck_name, load_schedule(), started_at)["matched_event"]
+    original_base, ext = os.path.splitext(remote_filename)
+    return generate_target_filename(
+        deck_name,
+        config["filename_template"],
+        stage=resolve_deck_stage(config, deck_name),
+        ext=ext,
+        original_base=original_base,
+        slot_id=slot_id,
+        started_at=started_at,
+        title=(event or {}).get("planned_title", ""),
+    ), False
+
+
+async def _read_transfer_request(
+    host: str, payload: dict[str, Any]
+) -> tuple[dict[str, Any], list[str], str, str, str, bool]:
+    """Return the settings, folders, deck, slot, local name and whether that name must be used as it is."""
+    from app.backend.core_daemon import _relative_path
+
+    await _validate_deck_host(host)
     slot_id = str(payload.get("slot_id") or "1").strip() or "1"
     remote_filename = str(payload.get("remote_filename") or "").strip()
-    local_filename_raw = str(payload.get("local_filename") or "").strip()
-    local_filename = local_filename_raw or remote_filename
+    local_filename = str(payload.get("local_filename") or "").strip()
 
     if not remote_filename:
         raise HTTPException(status_code=400, detail="remote_filename is required.")
-
-    # Prevent path traversal and nested path injection.
-    if any(part in remote_filename for part in ("/", "\\", "..")):
+    if any(part in remote_filename for part in ("/", "\\", "..", "\r", "\n")):
         raise HTTPException(status_code=400, detail="remote_filename must be a plain filename.")
-    if any(part in local_filename for part in ("/", "\\", "..")):
-        raise HTTPException(status_code=400, detail="local_filename must be a plain filename.")
+    # The template may put recordings in folders, but only below the destination folder.
+    if local_filename != _relative_path(local_filename):
+        raise HTTPException(status_code=400, detail="local_filename must stay below the destination folder.")
 
     config = _load_config()
     destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
     if not destinations:
         raise HTTPException(status_code=400, detail="No destination folders configured.")
-
     decks = await _load_all_deck_hosts()
     deck_name = next((name for name, value in decks.items() if value == host), host)
 
+    exact = bool(local_filename)
+    if not exact:
+        local_filename, exact = await _name_for_recording(config, deck_name, host, slot_id, remote_filename)
+    return config, destinations, deck_name, slot_id, local_filename, exact
+
+
+@app.post("/api/control/{host}/transfer-recording")
+async def transfer_deck_recording(host: str, payload: dict[str, Any]):
+    """Copy a chosen recording from the deck to the destination folders."""
     from app.backend.core_daemon import release_filename, reserve_filename, run_transfer
 
-    reserved = reserve_filename(destinations, local_filename, exact=bool(local_filename_raw))
-    if reserved is None:
-        raise HTTPException(status_code=409, detail=f"{local_filename} is already being transferred.")
-    local_filename = reserved
+    config, destinations, deck_name, slot_id, requested, exact = await _read_transfer_request(host, payload)
+    remote_filename = str(payload["remote_filename"]).strip()
+    local_filename = reserve_filename(destinations, requested, exact=exact)
+    if local_filename is None:
+        raise HTTPException(status_code=409, detail=f"{requested} is already being copied.")
 
     try:
         result = await run_transfer(
@@ -1732,28 +1839,11 @@ async def transfer_deck_recording(host: str, payload: dict[str, Any]):
 
 @app.post("/api/control/{host}/transfer-preview")
 async def preview_deck_recording_transfer(host: str, payload: dict[str, Any]):
-    """Preview the final local filename with dedupe logic before transfer starts."""
-    await _validate_deck_host(host)
-
-    remote_filename = str(payload.get("remote_filename") or "").strip()
-    local_filename_raw = str(payload.get("local_filename") or "").strip()
-    if not remote_filename:
-        raise HTTPException(status_code=400, detail="remote_filename is required.")
-    if any(part in remote_filename for part in ("/", "\\", "..")):
-        raise HTTPException(status_code=400, detail="remote_filename must be a plain filename.")
-    if any(part in local_filename_raw for part in ("/", "\\", "..")):
-        raise HTTPException(status_code=400, detail="local_filename must be a plain filename.")
-
-    config = _load_config()
-    destinations = [str(p).strip() for p in (config.get("destinations") or []) if str(p).strip()]
-    if not destinations:
-        raise HTTPException(status_code=400, detail="No destination folders configured.")
-
+    """Tell which name a recording gets, before it is copied."""
     from app.backend.core_daemon import _dedupe_filename_for_destinations
 
-    requested = local_filename_raw or remote_filename
-    resolved = _dedupe_filename_for_destinations(destinations, requested)
-
+    _, destinations, _, _, requested, exact = await _read_transfer_request(host, payload)
+    resolved = requested if exact else _dedupe_filename_for_destinations(destinations, requested)
     return {
         "host": host,
         "requested_local_filename": requested,
@@ -1870,30 +1960,17 @@ async def schedule_deck_playback(host: str, payload: dict[str, Any]):
     if not play_at:
         raise HTTPException(status_code=400, detail="play_at ISO datetime is required.")
     try:
-        late = datetime.now().astimezone() - datetime.fromisoformat(play_at).astimezone()
+        late = _seconds_late(play_at)
     except (ValueError, OverflowError, OSError) as exc:
         raise HTTPException(status_code=400, detail="play_at must be an ISO datetime.") from exc
     # The page has no seconds, so the current minute means now.
-    if late.total_seconds() >= 60:
+    if late >= PLAYBACK_GRACE_SECONDS:
         raise HTTPException(status_code=400, detail="The start time has already passed.")
     if cue_clip_id and (not cue_clip_id.isdigit()):
         raise HTTPException(status_code=400, detail="clip_id must be numeric when provided.")
 
-    old_task = _playback_schedule_tasks.get(host)
-    if old_task and not old_task.done():
-        old_task.cancel()
-
-    task = asyncio.create_task(_run_scheduled_playback(host, play_at, cue_clip_id))
-    _playback_schedule_tasks[host] = task
-
-    _playback_schedule_status[host] = {
-        "host": host,
-        "play_at": play_at,
-        "cue_clip_id": cue_clip_id,
-        "state": "scheduled",
-        "last_response": "",
-        "error": "",
-    }
+    _save_planned_playback(host, {"play_at": play_at, "clip_id": cue_clip_id})
+    _plan_playback(host, play_at, cue_clip_id)
 
     return {
         "status": "ok",
@@ -1910,6 +1987,7 @@ async def cancel_deck_playback_schedule(host: str):
     task = _playback_schedule_tasks.get(host)
     if task and not task.done():
         task.cancel()
+    _save_planned_playback(host, None)
     _playback_schedule_status[host] = {
         "host": host,
         "play_at": "",
@@ -2090,13 +2168,14 @@ async def get_deck_configuration(host: str, debug: bool = False):
 
 
 @app.post("/api/control/{host}/configuration")
-async def set_deck_configuration(host: str, settings: dict):
+async def set_deck_configuration(host: str, settings: dict, force: bool = False):
     """
     Apply one or more configuration settings to a single HyperDeck.
     Each key-value pair in *settings* becomes a separate configuration command.
-    Returns per-command success/failure information.
+    Returns per-command success/failure information. A deck that is recording is only changed with *force*.
     """
     await _validate_deck_host(host)
+    await _refuse_settings_while_recording([host], force)
     from app.backend.hyperdeck_control import (
         build_configuration_command,
         parse_hyperdeck_response,
@@ -2119,7 +2198,10 @@ async def set_deck_configuration(host: str, settings: dict):
 
 @app.post("/api/control/apply-settings")
 async def apply_settings_to_multiple_decks(payload: dict[str, Any]):
-    """Apply a settings payload to multiple configured deck hosts."""
+    """Apply a settings payload to multiple configured deck hosts.
+
+    Nothing is sent if one of them is recording, unless ``force`` is true.
+    """
     targets_raw = payload.get("targets")
     settings = payload.get("settings")
 
@@ -2134,6 +2216,7 @@ async def apply_settings_to_multiple_decks(payload: dict[str, Any]):
     invalid = [t for t in targets if t not in configured_hosts]
     if invalid:
         raise HTTPException(status_code=404, detail=f"Unknown or unconfigured hosts: {', '.join(invalid)}")
+    await _refuse_settings_while_recording(targets, payload.get("force") is True)
 
     tasks = [_apply_settings_to_host(host, settings) for host in targets]
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -2229,7 +2312,7 @@ async def delete_settings_group(group_name: str):
 
 
 @app.post("/api/control/settings-groups/{group_name}/apply")
-async def apply_settings_group(group_name: str):
+async def apply_settings_group(group_name: str, force: bool = False):
     name = str(group_name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="group_name is required.")
@@ -2254,6 +2337,7 @@ async def apply_settings_group(group_name: str):
     payload = {
         "targets": group.get("targets") or [],
         "settings": scoped_settings,
+        "force": force,
     }
     result = await apply_settings_to_multiple_decks(payload)
     result["group_name"] = name

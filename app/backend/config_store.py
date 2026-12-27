@@ -25,6 +25,13 @@ class ConfigUnreadableError(RuntimeError):
 
 
 @contextmanager
+def file_lock(path: str) -> Iterator[None]:
+    """Let only one thread, in one of the two services, change the file at a time."""
+    with _thread_lock, _process_lock(path):
+        yield
+
+
+@contextmanager
 def _process_lock(path: str) -> Iterator[None]:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(f"{path}.lock", "a+b") as lock_file:
@@ -73,7 +80,7 @@ def update_config(
 
     *mutate* changes the dict in place. If it raises, nothing is written.
     """
-    with _thread_lock, _process_lock(path):
+    with file_lock(path):
         config = normalize(read_config(path))
         mutate(config)
         config = normalize(config)

@@ -156,6 +156,13 @@ def get_transfer_status(host: str, slot_id: str, remote_filename: str) -> str:
         return str(entry.get("status", "not_transferred"))
 
 
+def failed_transfer(host: str, slot_id: str, remote_filename: str) -> dict[str, Any] | None:
+    """Return the last transfer of a recording if it failed."""
+    with _transfer_lock:
+        entry = _load_transfers().get(_make_key(host, slot_id, remote_filename))
+    return entry if entry and entry.get("status") == "failed" and entry.get("local_filename") else None
+
+
 def get_transfer_status_map(host: str, slot_id: str) -> dict[str, str]:
     """Return {remote_filename: status} for all transfers on a given deck+slot."""
     with _transfer_lock:

@@ -56,7 +56,7 @@ def _get_access_token(config: dict) -> str:
     auth_mode = config.get("auth_mode", "onedrive").lower()
 
     if not tenant_id or not client_id or not client_secret:
-        raise ValueError("tenant_id, client_id, and client_secret are required")
+        raise ValueError("Enter the tenant ID, client ID and client secret.")
 
     authority = f"https://login.microsoftonline.com/{tenant_id}"
 
@@ -72,7 +72,7 @@ def _get_access_token(config: dict) -> str:
     else:
         refresh_token = config.get("refresh_token", "")
         if not refresh_token:
-            raise ValueError("refresh_token is required for OneDrive auth mode")
+            raise ValueError("Enter the refresh token. OneDrive needs it.")
 
         app = msal.PublicClientApplication(
             client_id,
@@ -87,7 +87,7 @@ def _get_access_token(config: dict) -> str:
         return result["access_token"]
 
     error = result.get("error_description", result.get("error", "Unknown error"))
-    raise RuntimeError(f"Failed to acquire token: {error}")
+    raise RuntimeError(f"Microsoft refused the sign-in: {error}")
 
 
 def _normalize_site_id(site_url: str) -> str:
@@ -119,7 +119,7 @@ def _get_drive_base_url(config: dict) -> str:
     if auth_mode == "sharepoint_app":
         site_url = _normalize_site_id(config.get("site_url", ""))
         if not site_url:
-            raise ValueError("site_url is required for SharePoint auth mode")
+            raise ValueError("Enter the address of the SharePoint site.")
         import urllib.parse
         encoded_site = urllib.parse.quote(site_url, safe=":/")
         return f"https://graph.microsoft.com/v1.0/sites/{encoded_site}/drive/root"
@@ -222,7 +222,7 @@ def _upload_in_parts(local_path: str, item_url: str, token: str) -> None:
     headers = {"Authorization": f"Bearer {token}"}
     size = os.path.getsize(local_path)
     if size == 0:
-        raise ValueError("the file is empty")
+        raise ValueError("The file is empty.")
     session = requests.post(
         f"{item_url}/createUploadSession", headers=headers, timeout=30,
         json={"item": {"@microsoft.graph.conflictBehavior": "replace"}},
@@ -253,17 +253,8 @@ def _upload_in_parts(local_path: str, item_url: str, token: str) -> None:
 
 def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     """Upload a file to the configured SharePoint/OneDrive drive."""
-    if not os.path.exists(local_path):
-        return False
-
-    try:
-        _upload_in_parts(local_path, _get_item_url(config, remote_name), _get_access_token(config))
-        return True
-    except ImportError:
-        raise
-    except Exception as e:
-        logger.error("SharePoint upload error: %s -> %s: %s", local_path, remote_name, e)
-        return False
+    _upload_in_parts(local_path, _get_item_url(config, remote_name), _get_access_token(config))
+    return True
 
 
 def test_connection(config: dict) -> dict:
@@ -285,7 +276,7 @@ def test_connection(config: dict) -> dict:
         if auth_mode == "sharepoint_app":
             site_url = _normalize_site_id(config.get("site_url", ""))
             if not site_url:
-                return {"ok": False, "message": "site_url is required for SharePoint."}
+                return {"ok": False, "message": "Enter the address of the SharePoint site."}
             import urllib.parse
             encoded_site = urllib.parse.quote(site_url, safe=":/")
             resp = requests.get(

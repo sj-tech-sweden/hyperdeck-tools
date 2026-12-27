@@ -11,6 +11,8 @@ let scheduleSaveDebounceTimer = null;
 let scheduleSaveQueue = Promise.resolve();
 let scheduleDataLoaded = false;
 let scheduleHasUnsavedChanges = false;
+// The schedule as the server last gave it. Sent along when saving, so that changes by others are kept.
+let scheduleOnServer = [];
 
 // --- Service Detection & API Bases ---
 // /service.js tells which service sent this page, and on which ports both listen.
@@ -23,6 +25,13 @@ const IS_WP = SERVICE_INFO.service === 'webpresenter';
 const IS_HD = !IS_WP;
 
 if (SERVICE_INFO.version) document.getElementById('app-version').textContent = `Version ${SERVICE_INFO.version}`;
+
+/** Tell which data files are damaged, because what they held is missing on this page. */
+function warnAboutDamagedFiles() {
+    const files = SERVICE_INFO.damagedFiles || [];
+    if (files.length === 0) return;
+    showToast(`Damaged files cannot be read, so what they hold is missing here: ${files.join(', ')}. When you save something new, the damaged file is kept with "unreadable" in its name.`, 'error', 0);
+}
 
 let HD_API_BASE = '';
 let WP_API_BASE = '';
@@ -583,6 +592,7 @@ async function loadScheduleFromApi() {
     const response = await requestScheduleApi();
     const schedule = await response.json();
     if (!Array.isArray(schedule)) throw new Error('Schedule API returned an invalid response.');
+    scheduleOnServer = schedule;
     return schedule;
 }
 
@@ -980,27 +990,29 @@ async function refreshDashboard() {
                 ${(playbackScheduleState !== 'idle' && playbackScheduleState !== 'cancelled') ? `<div class="mt-2 text-xs text-slate-300">Planned playback: <span class="text-slate-100">${escHtml(playbackScheduleState)}</span>${playbackScheduleAt ? ` at ${escHtml(playbackScheduleAt)}` : ''}${playbackSchedule.error ? `<div class="text-red-300">${escHtml(playbackSchedule.error)}</div>` : ''}</div>` : ''}
 
                 <!-- Per-deck transport controls -->
-                <div class="mt-4 grid grid-cols-6 items-center gap-2 sm:flex border-t border-slate-800 pt-3">
+                <div class="mt-4 grid grid-cols-3 items-center gap-2 sm:flex border-t border-slate-800 pt-3">
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'record')"
                         ${isRecording ? 'disabled' : ''}
-                        class="ec-btn ec-btn--danger ec-btn--sm col-span-2 sm:flex-1 whitespace-nowrap">
+                        class="ec-btn ec-btn--danger ec-btn--sm sm:flex-1 whitespace-nowrap">
                         <span class="icon icon-record" aria-hidden="true"></span> ${isRecording ? 'Recording' : 'Record'}
                     </button>
                     <button onclick="playDeckNowFromCard(${jsIpAttr})"
-                        class="ec-btn ec-btn--primary ec-btn--sm col-span-2 sm:flex-1">
+                        class="ec-btn ec-btn--primary ec-btn--sm sm:flex-1">
                         <span class="icon icon-play" aria-hidden="true"></span> Play
                     </button>
                     <button onclick="sendDeckCommand(${jsIpAttr}, 'stop')"
-                        class="ec-btn ec-btn--sm col-span-2 sm:flex-1">
+                        class="ec-btn ec-btn--sm sm:flex-1">
                         <span class="icon icon-stop" aria-hidden="true"></span> Stop
                     </button>
+                </div>
+                <div class="mt-2 grid grid-cols-2 gap-2">
                     <button type="button" onclick="openDeckRecordings(${jsIpAttr}, ${jsNameAttr})"
-                        class="ec-btn ec-btn--sm col-span-3" title="Recordings on the deck" aria-label="Recordings on the deck">
-                        <span class="icon icon-recordings" aria-hidden="true"></span>
+                        class="ec-btn ec-btn--sm" title="Recordings on the deck">
+                        <span class="icon icon-recordings" aria-hidden="true"></span> Recordings
                     </button>
                     <button type="button" onclick="openDeckSettings(${jsIpAttr}, ${jsNameAttr})"
-                        class="ec-btn ec-btn--sm col-span-3" title="Deck settings" aria-label="Deck settings">
-                        <span class="icon icon-settings" aria-hidden="true"></span>
+                        class="ec-btn ec-btn--sm" title="Deck settings">
+                        <span class="icon icon-settings" aria-hidden="true"></span> Settings
                     </button>
                 </div>
             </div>`);
@@ -1076,8 +1088,8 @@ function createDestinationRowElement(path = '') {
     div.className = 'flex gap-2 items-center row-destination-item';
     div.innerHTML = `
         <input type="text" placeholder="/mnt/storage/ingest" aria-label="Destination path" value="${escHtml(path)}" class="ec-input dest-path font-mono">
-        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer p-1" title="Browse folders" aria-label="Browse folders"><span class="icon icon-folder" aria-hidden="true"></span></button>
-        <button onclick="this.parentElement.remove()" aria-label="Remove folder" title="Remove folder" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <button onclick="openFolderBrowser(this.previousElementSibling)" class="text-xs text-brand-400 hover:text-brand-300 font-medium cursor-pointer px-2 py-1" title="Browse folders" aria-label="Browse folders"><span class="icon icon-folder" aria-hidden="true"></span></button>
+        <button onclick="this.parentElement.remove()" aria-label="Remove folder" title="Remove folder" class="text-rose-500 text-xs px-2 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
     `;
     return div;
 }
@@ -1147,12 +1159,15 @@ async function loadStorageDestinations() {
 }
 
 let failedUploadsShown = 0;
+// How many failed files are listed for each storage.
+const FAILURES_SHOWN = 5;
 
 /** Show how the uploads to each storage are going. */
 function showStorageQueues(destinations) {
     let failed = 0;
     destinations.forEach(dest => {
         const queue = dest.queue_status || {};
+        const failures = queue.failures || [];
         failed += queue.failed || 0;
         const el = document.querySelector(`[data-storage-queue="${CSS.escape(dest.id)}"]`);
         if (!el) return;
@@ -1164,9 +1179,12 @@ function showStorageQueues(destinations) {
         if (el.dataset.shown === JSON.stringify(queue)) return;
         el.dataset.shown = JSON.stringify(queue);
         el.innerHTML = escHtml(text) + (queue.failed > 0 ? `
-            <span class="text-rose-400" title="${escAttr((queue.failed_files || []).join('\n'))}">${queue.failed} failed</span>
+            <span class="text-rose-400">${queue.failed} failed</span>
             <button type="button" onclick="retryStorageUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Try again</button>
-            <button type="button" onclick="forgetFailedUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Give up</button>` : '');
+            <button type="button" onclick="forgetFailedUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Give up</button>
+            ${failures.slice(0, FAILURES_SHOWN).map(({ file, reason }) => `
+            <div class="mt-1 text-slate-300 wrap-anywhere"><span translate="no">${escHtml(file)}</span> <span class="block text-rose-300">${escHtml(reason)}</span></div>`).join('')}
+            ${failures.length > FAILURES_SHOWN ? `<div class="mt-1">and ${failures.length - FAILURES_SHOWN} more</div>` : ''}` : '');
     });
     if (failed > failedUploadsShown) {
         showToast('A recording could not be uploaded to the storage. See Storage under Settings.', 'error', 10000);
@@ -1510,7 +1528,7 @@ function createDeckRowElement(name='', ip='', stage='', port='9993') {
         <input type="text" placeholder="Deck name" aria-label="Device name" value="${escHtml(name)}" class="ec-input d-name w-1/4 min-w-0 flex-1">
         <input type="text" placeholder="IP address" aria-label="IP address or hostname" value="${escHtml(ip)}" class="ec-input d-ip w-1/3 min-w-0 flex-1">
         <input type="number" placeholder="Port" aria-label="TCP port" value="${escHtml(port)}" class="ec-input d-port w-16 shrink-0">
-        <button onclick="this.parentElement.remove()" aria-label="Remove deck" title="Remove deck" class="text-rose-500 text-xs px-1 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
+        <button onclick="this.parentElement.remove()" aria-label="Remove deck" title="Remove deck" class="text-rose-500 text-xs px-2 hover:text-rose-400 cursor-pointer"><span class="icon icon-close" aria-hidden="true"></span></button>
         <input type="text" list="cfg-stage-options" placeholder="Stage" aria-label="Stage name" value="${escHtml(stage)}" ${perDeck ? '' : 'disabled'} class="ec-input d-stage ${perDeck ? '' : 'hidden'}">
     `;
     return div;
@@ -1902,7 +1920,7 @@ function createScheduleRowElement(item = { id: '', planned_title: '' }) {
                     <input type="text" list="cfg-stage-options" title="Leave empty if the event is for every stage." placeholder="All stages" value="${escAttr(stage)}" class="ec-input sch-stage">
                 </label>
             </div>
-            <button onclick="deleteScheduleRow(this)" class="text-rose-400/90 hover:text-rose-300 text-xs px-1 cursor-pointer" title="Delete event" aria-label="Delete event"><span class="icon icon-close" aria-hidden="true"></span></button>
+            <button onclick="deleteScheduleRow(this)" class="text-rose-400/90 hover:text-rose-300 text-xs px-2 cursor-pointer" title="Delete event" aria-label="Delete event"><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
         <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <button onclick="selectActiveFromRow(this)" class="text-brand-400 hover:text-brand-300 font-medium cursor-pointer">Set active</button>
@@ -2093,6 +2111,33 @@ function setScheduleStatus(message, tone = 'text-slate-400') {
     });
 }
 
+/** Take over the saved schedule, which also has what others changed. Rows that changed here since the save was sent keep that. */
+function showChangesByOthers(sent, saved) {
+    mergeVisibleRowsIntoCache();
+    const sentById = new Map(sent.map(row => [row.id, row]));
+    const nowByKey = new Map(scheduleDataCache.map(row => [row._row_key, row]));
+    const rows = [];
+    saved.forEach(event => {
+        const before = sentById.get(event.id);
+        if (!before) { rows.push({ ...event }); return; }
+        const now = nowByKey.get(before._row_key);
+        if (!now) return; // Deleted in the meantime.
+        const later = Object.entries(now).filter(([name, value]) => value !== before[name]);
+        rows.push({ ...event, ...Object.fromEntries(later), _row_key: before._row_key });
+    });
+    // Rows that are blank or new were not sent yet.
+    const known = new Set(sent.filter(row => row.id).map(row => row._row_key));
+    scheduleDataCache = ensureScheduleRowKeys([...rows, ...scheduleDataCache.filter(row => !known.has(row._row_key))]);
+
+    const field = document.activeElement?.closest('.schedule-row-item') ? document.activeElement : null;
+    const row = field?.closest('.schedule-row-item');
+    const position = row ? [...row.querySelectorAll('input, select, button')].indexOf(field) : -1;
+    renderActiveScheduleMatrix();
+    if (!row) return;
+    const sameRow = [...document.querySelectorAll('.schedule-row-item')].find(el => el.dataset.rowKey === row.dataset.rowKey);
+    sameRow?.querySelectorAll('input, select, button')[position]?.focus();
+}
+
 /** Save the schedule. Saves run one at a time, so that an older one never lands last. */
 function saveScheduleFromMatrix() {
     const save = scheduleSaveQueue.then(writeSchedule);
@@ -2113,6 +2158,8 @@ async function writeSchedule() {
         if (!id && start_time) {
             const safeTitle = (planned_title || `event_${idx + 1}`).replace(/\s+/g, '_').replace(/[^\w\-]/g, '').toLowerCase();
             id = `${start_time}_${safeTitle}`;
+        } else if (!id && planned_title) {
+            id = `event_${String(idx + 1).padStart(3, '0')}`;
         }
         // The active event is found by its ID, so two events must not share one.
         const base = id;
@@ -2122,23 +2169,31 @@ async function writeSchedule() {
     });
 
     // Rows that are still blank stay on the page, but are not saved.
-    const payload = scheduleDataCache
+    const sent = scheduleDataCache;
+    const events = sent
         .filter(row => row.id || row.planned_title || row.start_time)
         .map(({ _row_key, ...row }) => row);
 
     scheduleHasUnsavedChanges = false;
     setScheduleStatus('Saving…');
+    let saved;
     try {
-        await requestScheduleApi({
+        const response = await requestScheduleApi({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({ events, base: scheduleOnServer })
         });
+        saved = await response.json();
     } catch (error) {
         scheduleHasUnsavedChanges = true;
         throw error;
     }
 
+    scheduleOnServer = saved.events;
+    if (saved.changed_by_others) {
+        showChangesByOthers(sent, saved.events);
+        showToast('Someone else changed the schedule too. Both changes are kept.', 'info');
+    }
     updateScheduleRowsAfterSave();
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setScheduleStatus(`Saved ${time}`, 'text-emerald-400');
@@ -2570,10 +2625,18 @@ async function _saveSettingsGroup(name, targets, settings, field_keys) {
     return { ok: res.ok, data };
 }
 
-async function _applySettingsGroup(name) {
-    const res = await hdFetch(`/api/control/settings-groups/${encodeURIComponent(name)}/apply`, { method: 'POST' });
-    let data;
-    try { data = await res.json(); } catch (_) { data = {}; }
+/**
+ * Send settings to decks. The server refuses while one of them records. Then ask, and send again if the answer is yes.
+ * `send` gets whether to send anyway. Returns { ok, data }, or null if the answer is no.
+ */
+async function sendDeckSettings(send) {
+    let res = await send(false);
+    let data = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+        if (!await askUser(data.detail, { confirmLabel: 'Send anyway', danger: true })) return null;
+        res = await send(true);
+        data = await res.json().catch(() => ({}));
+    }
     return { ok: res.ok, data };
 }
 
@@ -2876,7 +2939,10 @@ async function applySettingsGroupsGroup() {
         return;
     }
     try {
-        const { ok, data } = await _applySettingsGroup(name);
+        const answer = await sendDeckSettings(force =>
+            hdFetch(`/api/control/settings-groups/${encodeURIComponent(name)}/apply?force=${force}`, { method: 'POST' }));
+        if (!answer) return;
+        const { ok, data } = answer;
         if (!ok) {
             if (statusEl) statusEl.innerText = `Apply failed: ${data.detail || 'Unknown error'}`;
             return;
@@ -2933,14 +2999,14 @@ async function applySettingsGroupsDraftToSelected() {
     }
 
     try {
-        const res = await hdFetch('/api/control/apply-settings', {
+        const answer = await sendDeckSettings(force => hdFetch('/api/control/apply-settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targets, settings: scopedSettings }),
-        });
-        let data;
-        try { data = await res.json(); } catch (_) { data = {}; }
-        if (!res.ok) {
+            body: JSON.stringify({ targets, settings: scopedSettings, force }),
+        }));
+        if (!answer) return;
+        const { ok, data } = answer;
+        if (!ok) {
             if (statusEl) statusEl.innerText = `Apply failed: ${data.detail || 'Unknown error'}`;
             return;
         }
@@ -3177,7 +3243,7 @@ async function loadDeckRecordingsList() {
         const recordings = Array.isArray(data.recordings) ? data.recordings : [];
         if (recordings.length === 0) {
             listEl.innerHTML = '<div class="text-xs text-slate-500 px-2 py-2">No recordings found in this slot.</div>';
-            statusEl.innerText = 'No transferable recordings found.';
+            statusEl.innerText = 'No recordings to copy.';
             return;
         }
 
@@ -3205,9 +3271,9 @@ async function loadDeckRecordingsList() {
             const statusEl = document.createElement('div');
             statusEl.className = 'sm:col-span-3 flex items-center gap-1.5';
             if (transferStatus === 'completed') {
-                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-emerald-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>Transferred</span>';
+                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-emerald-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>Copied</span>';
             } else if (transferStatus === 'in_progress') {
-                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-amber-400"><span class="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse"></span>Transferring</span>';
+                statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-amber-400"><span class="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse"></span>Copying</span>';
             } else if (transferStatus === 'failed') {
                 statusEl.innerHTML = '<span class="inline-flex items-center gap-1 text-xs text-rose-400"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>Failed</span>';
             }
@@ -3227,7 +3293,7 @@ async function loadDeckRecordingsList() {
             btn.type = 'button';
             if (transferStatus === 'completed') {
                 btn.className = 'ec-btn ec-btn--sm';
-                btn.textContent = 'Transfer again';
+                btn.textContent = 'Copy again';
                 btn.addEventListener('click', () => transferDeckRecording(name));
             } else if (transferStatus === 'in_progress') {
                 btn.className = 'ec-btn ec-btn--sm text-amber-300';
@@ -3235,7 +3301,7 @@ async function loadDeckRecordingsList() {
                 btn.disabled = true;
             } else {
                 btn.className = 'ec-btn ec-btn--soft ec-btn--sm';
-                btn.textContent = 'Transfer';
+                btn.textContent = 'Copy';
                 btn.addEventListener('click', () => transferDeckRecording(name));
             }
             btnWrap.appendChild(pickBtn);
@@ -3251,7 +3317,7 @@ async function loadDeckRecordingsList() {
         const transferredCount = recordings.filter(r => r.transfer_status === 'completed').length;
         const inProgressCount = recordings.filter(r => r.transfer_status === 'in_progress').length;
         let statusParts = [`${recordings.length} recordings in slot ${slotId}`];
-        if (transferredCount > 0) statusParts.push(`${transferredCount} transferred`);
+        if (transferredCount > 0) statusParts.push(`${transferredCount} copied`);
         if (inProgressCount > 0) statusParts.push(`${inProgressCount} active`);
         statusEl.innerText = statusParts.map(translateText).join(' · ');
     } catch (_) {
@@ -3284,7 +3350,7 @@ async function transferDeckRecording(remoteFilename) {
         // Non-fatal: transfer endpoint will still resolve safely server-side.
     }
 
-    if (statusEl) statusEl.innerText = `Transferring ${remoteFilename} as ${resolvedLocalFilename}...`;
+    if (statusEl) statusEl.innerText = `Copying ${remoteFilename} as ${resolvedLocalFilename}...`;
     try {
         const res = await hdFetch(`/api/control/${encodeURIComponent(activeDeckRecordingsHost)}/transfer-recording`, {
             method: 'POST',
@@ -3295,15 +3361,15 @@ async function transferDeckRecording(remoteFilename) {
         try { data = await res.json(); } catch (_) { data = {}; }
 
         if (!res.ok) {
-            if (statusEl) statusEl.innerText = `Transfer failed: ${data.detail || 'Unknown error'}`;
+            if (statusEl) statusEl.innerText = `Copy failed: ${data.detail || 'Unknown error'}`;
             return;
         }
 
         await loadDeckRecordingsList();
-        if (statusEl) statusEl.innerText = `Transferred as ${data.local_filename || remoteFilename}.`;
+        if (statusEl) statusEl.innerText = `Copied as ${data.local_filename || remoteFilename}.`;
         updateDashboardMetrics();
     } catch (_) {
-        if (statusEl) statusEl.innerText = 'Transfer failed: The server cannot be reached.';
+        if (statusEl) statusEl.innerText = 'Copy failed: The server cannot be reached.';
     }
 }
 
@@ -3925,15 +3991,16 @@ async function saveDeckSettings() {
     if (statusEl) statusEl.innerText = '';
 
     try {
-        const res = await hdFetch(`/api/control/${encodeURIComponent(requestHost)}/configuration`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(settings),
-        });
-        let data;
-        try { data = await res.json(); } catch (_) { data = {}; }
+        const answer = await sendDeckSettings(force =>
+            hdFetch(`/api/control/${encodeURIComponent(requestHost)}/configuration?force=${force}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(settings),
+            }));
+        if (!answer) return;
+        const { ok, data } = answer;
 
-        if (!res.ok) {
+        if (!ok) {
             if (statusEl) statusEl.innerText = `Error: ${data.detail || 'Unknown error'}`;
             return;
         }
@@ -4204,9 +4271,7 @@ async function loadPluginManagerSystem() {
         globallyActiveEventId = activeContext.id;
         updateLiveStagingHUD(activeContext.id, activeContext.planned_title);
 
-        const dataRes = await hdFetch('/api/schedule');
-        const schedule = await dataRes.json();
-        renderScheduleMatrix(schedule);
+        renderScheduleMatrix(await loadScheduleFromApi());
     } catch(e) { console.error("Could not synchronize core schedule interface modules: ", e); }
 }
 
@@ -4305,6 +4370,7 @@ window.addEventListener('offline', _refreshAll);
 window.addEventListener('online', _refreshAll);
 
 async function _startPage() {
+    warnAboutDamagedFiles();
     await locateOtherService();
     pullConfigurationMatrix();
     _startRefreshing();
@@ -4569,7 +4635,7 @@ function renderWpPresenterCards() {
                 </div>
                 <div class="flex shrink-0 gap-1 whitespace-nowrap">
                     <button onclick="openWpPresenterModal(${jsArg(name)})" class="ec-btn ec-btn--sm">Edit</button>
-                    <button onclick="wpOpenSettings(${jsArg(host)})" class="ec-btn ec-btn--sm">Settings</button>
+                    <button onclick="wpOpenSettings(${jsArg(host)})" class="ec-btn ec-btn--sm"><span class="icon icon-settings" aria-hidden="true"></span> Settings</button>
                     <button onclick="wpRemovePresenter(${jsArg(name)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Remove</button>
                 </div>
             </div>
@@ -4586,8 +4652,8 @@ function renderWpPresenterCards() {
                 </div>
             </div>
             <div class="flex gap-2">
-                <button onclick="wpStreamStart(${jsArg(host)})" ${live ? 'disabled' : ''} class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm flex-1"><span class="icon icon-play" aria-hidden="true"></span> Start stream</button>
-                <button onclick="wpStreamStop(${jsArg(host)})" ${!live ? 'disabled' : ''} class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm flex-1"><span class="icon icon-stop" aria-hidden="true"></span> End stream</button>
+                <button onclick="wpStreamStart(${jsArg(host)})" ${live ? 'disabled' : ''} class="ec-btn ec-btn--danger ec-btn--sm flex-1"><span class="icon icon-play" aria-hidden="true"></span> Start stream</button>
+                <button onclick="wpStreamStop(${jsArg(host)})" ${!live ? 'disabled' : ''} class="ec-btn ec-btn--sm flex-1"><span class="icon icon-stop" aria-hidden="true"></span> End stream</button>
             </div>
         `;
         container.appendChild(card);
@@ -4858,7 +4924,7 @@ async function wpOpenSettings(host) {
         let html = '';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Device</div>';
         html += wpDsRow('Model', idn.Model);
-        html += wpDsRow('Label', idn.Label);
+        html += wpDsRow('Name', idn.Label);
         html += wpDsRow('Unique ID', idn['Unique ID']);
         html += wpDsRow('Software release', ver['Software Release']);
         html += wpDsRow('Software version', ver['Software Version']);
@@ -4879,7 +4945,7 @@ async function wpOpenSettings(host) {
         html += '<div class="border-t border-slate-800 my-3"></div>';
         html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Name</div>';
         html += `<div class="mt-2"><input id="wpds-label" value="${escAttr(idn.Label || '')}" class="ec-input"></div>`;
-        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save label</button>`;
+        html += `<button onclick="wpSaveDeviceLabel(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save name</button>`;
 
         (data.network_interfaces || []).forEach((ifc, idx) => {
             html += '<div class="border-t border-slate-800 my-3"></div>';
@@ -4899,9 +4965,9 @@ async function wpOpenSettings(host) {
         html += `<button onclick="wpSaveDeviceAudio(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save audio</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
-        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">UI</div>';
-        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Locale</label><select id="wpds-ui-locale" class="ec-input">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
-        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio Meter</label><select id="wpds-ui-meter" class="ec-input">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
+        html += '<div class="text-xs uppercase tracking-wide text-slate-400 font-semibold">Display</div>';
+        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Language</label><select id="wpds-ui-locale" class="ec-input">${wpDsSelectOptions(ui['Available Locales'], ui['Current Locale'])}</select></div>`;
+        html += `<div class="mt-2"><label class="text-slate-500 block mb-1">Audio meters</label><select id="wpds-ui-meter" class="ec-input">${wpDsSelectOptions(ui['Available Audio Meters'], ui['Current Audio Meter'])}</select></div>`;
         html += `<button onclick="wpSaveDeviceUi(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm mt-2">Save display</button>`;
 
         html += '<div class="border-t border-slate-800 my-3"></div>';
@@ -4913,13 +4979,13 @@ async function wpOpenSettings(host) {
                 <div><label class="text-slate-500 block mb-1">Platform</label><select id="wpds-platform" class="ec-input">${wpDsSelectOptions([...(s['Available Default Platforms'] || '').split(','), ...(s['Available Custom Platforms'] || '').split(',')].join(','), s['Current Platform'])}</select></div>
                 <div><label class="text-slate-500 block mb-1">Server</label><select id="wpds-server" class="ec-input">${wpDsSelectOptions(s['Available Servers'], s['Current Server'])}</select></div>
             </div>
-            <div class="mt-2"><label class="text-slate-500 block mb-1">Current URL</label><input id="wpds-url" value="${escAttr(s['Current URL'] || '')}" class="ec-input font-mono"></div>
-            <div class="mt-2"><label class="text-slate-500 block mb-1">Stream key</label><input id="wpds-key" value="${escAttr(s['Stream Key'] || '')}" class="ec-input font-mono"></div>
+            <div class="mt-2"><label class="text-slate-500 block mb-1">Address</label><input id="wpds-url" value="${escAttr(s['Current URL'] || '')}" class="ec-input font-mono"></div>
+            <div class="mt-2"><label class="text-slate-500 block mb-1">Stream key</label><input id="wpds-key" type="password" autocomplete="off" value="${escAttr(s['Stream Key'] || '')}" class="ec-input font-mono"></div>
             <div class="mt-2"><label class="text-slate-500 block mb-1">Password</label><input id="wpds-password" type="password" value="${escAttr(s['Password'] || '')}" class="ec-input font-mono"></div>
         `;
 
         html += '<div class="flex gap-2 mt-4">';
-        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm flex-1">Save settings</button>`;
+        html += `<button onclick="wpSaveDeviceSettings(${jsArg(host)})" class="ec-btn ec-btn--soft ec-btn--sm flex-1">Save stream settings</button>`;
         html += `<button onclick="wpOpenSettings(${jsArg(host)})" class="ec-btn ec-btn--sm">Refresh</button>`;
         html += '</div>';
         html += '<p id="wpds-result" class="text-xs text-slate-400 mt-2 whitespace-pre-wrap"></p>';
@@ -5286,7 +5352,7 @@ async function loadWpProfiles() {
                         <div class="flex gap-1 ml-2 shrink-0">
                             <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--sm">Apply ▸</button>
                             <button onclick="wpEditProfile(${jsArg(p.name)})" class="ec-btn ec-btn--sm">Edit</button>
-                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Remove</button>
+                            <button onclick="wpDeleteProfile(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--danger ec-btn--sm">Delete</button>
                         </div>
                     `;
                     container.appendChild(row);

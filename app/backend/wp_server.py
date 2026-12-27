@@ -20,12 +20,12 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.backend import auth
+from app.backend import schedule as schedule_store
 from app.backend.auth import OAUTH_STATE_SECONDS, AccessMiddleware, create_token, is_valid_token
 from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
 from app.backend.paths import data_path, program_path
-from app.backend.schedule import normalize_schedule_payload
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import (
     atomic_json_write,
@@ -603,21 +603,18 @@ async def save_active_stream(payload: dict[str, Any]):
 
 @app.get("/api/wp/schedule")
 async def get_schedule():
-    if os.path.exists(SCHEDULE_FILE):
-        try:
-            with open(SCHEDULE_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
+    return schedule_store.load_schedule(SCHEDULE_FILE)
 
 
 @app.post("/api/wp/schedule")
-async def save_schedule(payload: list[dict[str, Any]] | dict[str, Any]):
-    """Save schedule data. Accepts a list of events."""
-    data = normalize_schedule_payload(payload if isinstance(payload, list) else payload.get("events", []))
-    atomic_json_write(SCHEDULE_FILE, data)
-    return {"status": "ok", "count": len(data)}
+def save_schedule(payload: list[dict[str, Any]] | dict[str, Any]):
+    """Save the schedule. See ``schedule.save_schedule`` for what ``base`` does."""
+    try:
+        events, base = schedule_store.read_schedule_request(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    saved = schedule_store.save_schedule(SCHEDULE_FILE, events, base)
+    return {"status": "ok", "count": len(saved["events"]), **saved}
 
 
 @app.get("/api/wp/schedule/active")
