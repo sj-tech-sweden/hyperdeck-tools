@@ -10,7 +10,8 @@ import os
 import platform
 import re
 import tempfile
-from contextlib import asynccontextmanager
+import uuid
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from typing import Any, Optional
 
@@ -24,6 +25,7 @@ from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, split_host_port, update_config
 from app.backend.hyperdeck_control import HYPERDECK_PORT
 from app.backend.paths import data_path, program_path
+from app.backend.schedule import normalize_schedule_payload, sanitize_slate_settings
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import app_version, restrict_data_file_permissions, service_info_script, setup_logging
 from app.backend.utils import atomic_json_write as _atomic_json_write
@@ -105,22 +107,6 @@ DEFAULT_CONFIG = {
     "settings_groups": {},
 }
 
-
-SLATE_SETTING_KEYS: tuple[str, ...] = (
-    "reel",
-    "scene id",
-    "shot type",
-    "take",
-    "take scenario",
-    "take auto inc",
-    "good take",
-    "environment",
-    "day night",
-    "project name",
-    "camera",
-    "director",
-    "camera operator",
-)
 
 DECK_SETTING_KEYS: tuple[str, ...] = (
     "file format",
@@ -325,6 +311,11 @@ def _is_recording(host: str) -> bool:
     from app.backend.core_daemon import global_deck_state_cache
 
     return global_deck_state_cache.get(host, {}).get("transport_status") == "Recording"
+
+
+def _refuse_while_recording(host: str) -> None:
+    if _is_recording(host):
+        raise HTTPException(status_code=409, detail="The deck is recording. Try again when it has stopped.")
 
 
 async def discover_deck_setting_options(host: str, settings: dict[str, str]) -> tuple[dict[str, list[str]], str]:
@@ -570,55 +561,6 @@ def load_schedule():
 def save_schedule(data):
     _atomic_json_write(SCHEDULE_FILE, data)
 
-def normalize_schedule_item(raw: dict[str, Any], index: int) -> dict[str, Any]:
-    start_time = str(raw.get("start_time") or "").strip()
-    stage = str(raw.get("stage") or "").strip()
-    item_id = str(raw.get("id") or raw.get("start_time") or f"event_{index + 1:03d}").strip()
-    title = str(raw.get("planned_title") or raw.get("title") or raw.get("original_name") or item_id).strip()
-    if not title:
-        title = item_id
-    normalized_item: dict[str, Any] = {
-        "id": item_id or f"event_{index + 1:03d}",
-        "planned_title": title,
-    }
-    if start_time:
-        normalized_item["start_time"] = start_time
-    if stage:
-        normalized_item["stage"] = stage
-    slate_metadata = sanitize_slate_settings(raw.get("slate_metadata", {}))
-    if slate_metadata:
-        normalized_item["slate_metadata"] = slate_metadata
-    for field in (
-        "protocol",
-        "quality",
-        "video_mode",
-        "primary_url",
-        "primary_key",
-        "backup_url",
-        "backup_key",
-        "stream_profile",
-        "platform",
-    ):
-        value = raw.get(field)
-        if isinstance(value, str):
-            normalized_item[field] = value
-    return normalized_item
-
-def normalize_schedule_payload(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    normalized: list[dict[str, Any]] = []
-    for idx, item in enumerate(data):
-        if isinstance(item, dict):
-            normalized.append(normalize_schedule_item(item, idx))
-    # The active event is found by its ID, so two events must not share one.
-    used: set[str] = set()
-    for item in normalized:
-        base, number = item["id"], 2
-        while item["id"] in used:
-            item["id"] = f"{base}_{number}"
-            number += 1
-        used.add(item["id"])
-    return normalized
-
 def read_plugin_manifest(plugin_name: str) -> dict[str, Any]:
     plugin_path = os.path.join(PLUGINS_DIR, f"{plugin_name}.py")
     manifest = {
@@ -741,20 +683,6 @@ def normalize_config_payload(config: dict[str, Any]) -> dict[str, Any]:
             }
     merged["settings_groups"] = normalized_groups
     return merged
-
-
-def sanitize_slate_settings(raw: Any) -> dict[str, str]:
-    if not isinstance(raw, dict):
-        return {}
-    clean: dict[str, str] = {}
-    for key, value in raw.items():
-        key_clean = str(key or "").strip().lower()
-        if key_clean not in SLATE_SETTING_KEYS:
-            continue
-        value_clean = str(value or "").strip()
-        if value_clean:
-            clean[key_clean] = value_clean
-    return clean
 
 
 def resolve_scoped_slate_metadata(config: dict[str, Any], deck_name: str, host: str, event_id: str) -> dict[str, str]:
@@ -1011,6 +939,11 @@ async def list_plugins():
 
 @app.post("/api/plugins/run/{plugin_name}")
 async def run_plugin(plugin_name: str, payload: Optional[dict[str, Any]] = None):
+    # Only an uploaded file may be read, never a path that the request names.
+    return await _run_plugin(plugin_name, {k: v for k, v in (payload or {}).items() if k != "file_path"})
+
+
+async def _run_plugin(plugin_name: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
         module = load_plugin_module(plugin_name)
 
@@ -1018,14 +951,14 @@ async def run_plugin(plugin_name: str, payload: Optional[dict[str, Any]] = None)
             raise HTTPException(status_code=422, detail="Plugin is missing standard execution hook rule.")
 
         scrape_fn = module.scrape
-        payload = payload or {}
         scrape_signature = inspect.signature(scrape_fn)
         accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in scrape_signature.parameters.values())
         accepted_payload = payload if accepts_kwargs else {
             key: value for key, value in payload.items() if key in scrape_signature.parameters
         }
 
-        scrape_result = scrape_fn(**accepted_payload) if accepted_payload else scrape_fn()
+        # In a thread, because a slow website or a large file would otherwise stop everything else here.
+        scrape_result = await asyncio.to_thread(scrape_fn, **accepted_payload)
         scraped_data = await scrape_result if inspect.isawaitable(scrape_result) else scrape_result
 
         if scraped_data:
@@ -1041,7 +974,9 @@ async def run_plugin(plugin_name: str, payload: Optional[dict[str, Any]] = None)
                 "data": normalized,
             }
         else:
-            return {"status": "warning", "message": "Plugin executed but returned zero assets."}
+            return {"status": "warning", "message": "No events were found. The schedule was not changed."}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"The schedule could not be read: {e}")
 
@@ -1051,7 +986,7 @@ async def upload_plugin_source_file(plugin_name: str, file: UploadFile = File(..
         raise HTTPException(status_code=400, detail="No file name provided")
 
     filename = os.path.basename(file.filename)
-    target_path = os.path.join(UPLOADS_DIR, filename)
+    target_path = os.path.join(UPLOADS_DIR, f"{uuid.uuid4().hex}_{filename}")
     try:
         with open(target_path, "wb") as f:
             while True:
@@ -1059,10 +994,12 @@ async def upload_plugin_source_file(plugin_name: str, file: UploadFile = File(..
                 if not chunk:
                     break
                 f.write(chunk)
+        result = await _run_plugin(plugin_name, {"file_path": target_path})
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not store uploaded file: {exc}")
-
-    result = await run_plugin(plugin_name, {"file_path": target_path})
+    finally:
+        with suppress(OSError):
+            os.unlink(target_path)
     if result["status"] != "success":
         result["message"] = f"No events were found in {filename}. The schedule was not changed."
     return result
@@ -1088,8 +1025,12 @@ async def list_storage_plugins():
 async def test_storage_plugin_connection(storage_type: str, payload: dict[str, Any]):
     """Test connectivity for a storage plugin configuration."""
     from app.backend.storage_plugin_manager import restore_saved_secrets, test_storage_connection
-    config = restore_saved_secrets(storage_type, payload.get("config", {}), _saved_storage_destination(payload))
-    return test_storage_connection(storage_type, config)
+    try:
+        config = restore_saved_secrets(storage_type, payload.get("config", {}), _saved_storage_destination(payload))
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc)}
+    # In a thread, because a storage that does not answer would otherwise stop everything else here for a while.
+    return await asyncio.to_thread(test_storage_connection, storage_type, config)
 
 
 @app.get("/api/storage-destinations")
@@ -1125,7 +1066,6 @@ async def save_storage_destination(payload: dict[str, Any]):
     config = payload.get("config", {})
 
     if not dest_id:
-        import uuid
         dest_id = str(uuid.uuid4())[:8]
     if not plugin_type:
         raise HTTPException(status_code=400, detail="plugin_type is required.")
@@ -1151,7 +1091,10 @@ async def save_storage_destination(payload: dict[str, Any]):
         else:
             destinations.append(storage_dest)
 
-    update_config(CONFIG_FILE, _save, normalize_config_payload)
+    try:
+        update_config(CONFIG_FILE, _save, normalize_config_payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "ok", "id": dest_id}
 
 
@@ -1178,11 +1121,11 @@ async def list_sharepoint_sites(payload: dict[str, Any]):
 
         config = restore_saved_secrets("sharepoint", payload.get("config", {}), _saved_storage_destination(payload))
         try:
-            token = _get_access_token(config)
+            token = await asyncio.to_thread(_get_access_token, config)
         except Exception as e:
             return {"ok": False, "error": f"Failed to acquire token: {e}", "sites": []}
         try:
-            sites = _list_sites(token)
+            sites = await asyncio.to_thread(_list_sites, token)
             return {"ok": True, "sites": sites}
         except Exception as e:
             return {"ok": False, "error": str(e), "sites": []}
@@ -1207,6 +1150,17 @@ async def retry_storage_destination(dest_id: str):
     if not dest:
         raise HTTPException(status_code=404, detail="This storage is not in the settings.")
     return {"status": "ok", "retried": get_or_create_queue(dest_id, dest.get("max_concurrent", 1)).retry_failed()}
+
+
+@app.delete("/api/storage-destinations/{dest_id}/failed")
+async def forget_failed_uploads(dest_id: str):
+    """Give up the failed uploads to a storage destination. The local files are left alone."""
+    from app.backend.storage_plugin_manager import get_or_create_queue
+
+    dest = _saved_storage_destination({"id": dest_id})
+    if not dest:
+        raise HTTPException(status_code=404, detail="This storage is not in the settings.")
+    return {"status": "ok", "removed": get_or_create_queue(dest_id, dest.get("max_concurrent", 1)).forget_failed()}
 
 
 # --- HyperDeck Control & Config Routes (Brought back in) ---
@@ -1288,7 +1242,7 @@ async def health_check():
     }
 
 @app.get("/api/disk-space")
-async def get_disk_space():
+def get_disk_space():
     import shutil
     config = _load_config()
     destinations = config.get("destinations", [])
@@ -1558,6 +1512,7 @@ async def _run_scheduled_playback(host: str, play_at_iso: str, cue_clip_id: str 
 async def _cue_and_play(host: str, cue_clip_id: str, status: dict[str, Any]) -> None:
     from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
 
+    _refuse_while_recording(host)
     if cue_clip_id:
         cue_resp = await send_hyperdeck_command(host, f"goto: clip id: {cue_clip_id}")
         cue_parsed = parse_hyperdeck_response(cue_resp)
@@ -1865,6 +1820,7 @@ async def cue_deck_playback(host: str, payload: dict[str, Any]):
     clip_id = str(payload.get("clip_id") or "").strip()
     if not clip_id or not clip_id.isdigit():
         raise HTTPException(status_code=400, detail="clip_id must be a numeric string.")
+    _refuse_while_recording(host)
 
     from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
     response = await send_hyperdeck_command(host, f"goto: clip id: {clip_id}")
@@ -1879,6 +1835,7 @@ async def cue_deck_playback(host: str, payload: dict[str, Any]):
 async def play_deck_now(host: str, payload: dict[str, Any] | None = None):
     """Start playback on a deck."""
     await _validate_deck_host(host)
+    _refuse_while_recording(host)
     decks = await _load_all_deck_hosts()
     deck_name = next((name for name, value in decks.items() if value == host), host)
     clip_id = str((payload or {}).get("clip_id") or "").strip()
@@ -1913,9 +1870,12 @@ async def schedule_deck_playback(host: str, payload: dict[str, Any]):
     if not play_at:
         raise HTTPException(status_code=400, detail="play_at ISO datetime is required.")
     try:
-        datetime.fromisoformat(play_at)
-    except ValueError as exc:
+        late = datetime.now().astimezone() - datetime.fromisoformat(play_at).astimezone()
+    except (ValueError, OverflowError, OSError) as exc:
         raise HTTPException(status_code=400, detail="play_at must be an ISO datetime.") from exc
+    # The page has no seconds, so the current minute means now.
+    if late.total_seconds() >= 60:
+        raise HTTPException(status_code=400, detail="The start time has already passed.")
     if cue_clip_id and (not cue_clip_id.isdigit()):
         raise HTTPException(status_code=400, detail="clip_id must be numeric when provided.")
 
@@ -1988,8 +1948,24 @@ async def format_deck_card(host: str, payload: dict[str, Any]):
     filesystem_raw = str(payload.get("filesystem") or "exFAT").strip().lower()
     filesystem = "exFAT" if filesystem_raw in {"exfat", "ex-fat", "ex_fat"} else "HFS+"
     volume_name = str(payload.get("volume_name") or "").strip()
+    if not slot_id.isdecimal():
+        raise HTTPException(status_code=400, detail="slot_id must be a number.")
+    if any(ord(char) < 32 for char in volume_name):
+        raise HTTPException(status_code=400, detail="The volume name must not contain line breaks.")
 
-    from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_prepare_confirm
+    from app.backend.core_daemon import global_deck_state_cache
+    from app.backend.hyperdeck_control import (
+        parse_hyperdeck_response,
+        send_hyperdeck_command,
+        send_hyperdeck_prepare_confirm,
+    )
+
+    # Ask the deck itself, because the saved state can be some seconds old and a format cannot be undone.
+    transport = parse_hyperdeck_response(await send_hyperdeck_command(host, "transport info"))
+    if str(transport.get("status", "")).strip().lower() == "record":
+        raise HTTPException(status_code=409, detail="The deck is recording. Try again when it has stopped.")
+    if global_deck_state_cache.get(host, {}).get("is_transferring"):
+        raise HTTPException(status_code=409, detail="A recording is being copied from this deck. Try again afterwards.")
 
     def _is_2xx(parsed: dict[str, Any]) -> bool:
         try:
@@ -2076,8 +2052,8 @@ async def format_deck_card(host: str, payload: dict[str, Any]):
 async def get_deck_configuration(host: str, debug: bool = False):
     """Retrieve the current configuration from a single HyperDeck."""
     await _validate_deck_host(host)
-    if debug and _is_recording(host):
-        raise HTTPException(status_code=409, detail="The deck is recording. Try again when it has stopped.")
+    if debug:
+        _refuse_while_recording(host)
     from app.backend.hyperdeck_control import parse_hyperdeck_response, send_hyperdeck_command
     response = await send_hyperdeck_command(host, "configuration")
     parsed = parse_hyperdeck_response(response)
@@ -2365,11 +2341,11 @@ def _ensure_nfs_mounted_for_path(target_path: str) -> None:
 
 
 @app.get("/api/browse/roots")
-async def get_browse_roots():
+def get_browse_roots():
     return {"roots": _get_allowed_roots()}
 
 @app.get("/api/browse")
-async def browse_host_folders(path: str = ""):
+def browse_host_folders(path: str = ""):
     target_path = os.path.abspath(os.path.expanduser(path)) if path else os.path.expanduser("~")
 
     _ensure_nfs_mounted_for_path(target_path)

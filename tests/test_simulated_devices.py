@@ -119,7 +119,11 @@ def test_scheduled_playback_unreachable_deck_is_visible(deck, monkeypatch):
 @pytest.fixture()
 def presenter(monkeypatch, tmp_path):
     """A simulated Web Presenter whose stream status is ``status``."""
-    from app.backend import wp_audit, wp_control
+    from app.backend import wp_audit, wp_control, wp_server
+
+    config_file = tmp_path / "wp_config.json"
+    config_file.write_text('{"webpresenters": {"Main": "127.0.0.1"}}')
+    monkeypatch.setattr(wp_server, "CONFIG_FILE", str(config_file))
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):

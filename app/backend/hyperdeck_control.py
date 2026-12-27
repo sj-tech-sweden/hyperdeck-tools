@@ -135,6 +135,8 @@ async def send_hyperdeck_prepare_confirm(
     """Run prepare + confirm in one session and return full details."""
     if "{token}" not in confirm_template:
         raise HTTPException(status_code=400, detail="confirm_template must contain '{token}' placeholder")
+    if any(char in command for command in (prepare_command, confirm_template) for char in "\r\n"):
+        raise HTTPException(status_code=400, detail="HyperDeck command must not contain line breaks.")
     if port is None:
         port = configured_port("hyperdecks", host, HYPERDECK_PORT)
     reader = writer = None

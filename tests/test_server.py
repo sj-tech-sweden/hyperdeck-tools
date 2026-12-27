@@ -1,6 +1,7 @@
 import json
 from datetime import datetime, timedelta
 
+from app.backend.schedule import normalize_schedule_item, normalize_schedule_payload, sanitize_slate_settings
 from app.backend.server import (
     _append_unique_case_insensitive,
     _atomic_json_write,
@@ -9,12 +10,9 @@ from app.backend.server import (
     build_deck_schedule_resolution,
     is_hyperdeck_success_code,
     normalize_config_payload,
-    normalize_schedule_item,
-    normalize_schedule_payload,
     parse_start_time,
     resolve_deck_stage,
     resolve_scoped_slate_metadata,
-    sanitize_slate_settings,
 )
 
 # ---------------------------------------------------------------------------

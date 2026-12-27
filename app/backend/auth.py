@@ -214,6 +214,11 @@ class AccessMiddleware:
             return
 
         async def send_with_cors(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                # Other websites may not show the page in a frame, where a click could be stolen.
+                security_headers = MutableHeaders(scope=message)
+                security_headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+                security_headers["X-Content-Type-Options"] = "nosniff"
             if origin is not None and message["type"] == "http.response.start":
                 response_headers = MutableHeaders(scope=message)
                 response_headers["Access-Control-Allow-Origin"] = origin

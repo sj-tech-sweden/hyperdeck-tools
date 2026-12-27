@@ -26,7 +26,18 @@ opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.coo
 
 def call(url: str, payload: dict | None = None) -> str:
     data = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+    return send(url, data, "application/json")
+
+
+def upload(url: str, path: str) -> str:
+    with open(path, "rb") as f:
+        content = f.read()
+    head = f'--part\r\nContent-Disposition: form-data; name="file"; filename="{os.path.basename(path)}"\r\n\r\n'
+    return send(url, head.encode() + content + b"\r\n--part--\r\n", "multipart/form-data; boundary=part")
+
+
+def send(url: str, data: bytes | None, content_type: str) -> str:
+    request = urllib.request.Request(url, data, {"Content-Type": content_type})
     with opener.open(request, timeout=60) as response:
         return response.read().decode()
 
@@ -74,7 +85,8 @@ def check(data_dir: str) -> None:
 
     plugins = {p["name"] for p in json.loads(call(f"{HD}/api/plugins"))}
     assert "excel_schedule_uploader" in plugins, f"Schedule plugins: {plugins}"
-    call(f"{HD}/api/plugins/run/excel_schedule_uploader", {"file_path": SCHEDULE})
+    result = json.loads(upload(f"{HD}/api/plugins/upload/excel_schedule_uploader", SCHEDULE))
+    assert result["status"] == "success", f"Schedule import: {result}"
     keys = {p["name"] for p in json.loads(call(f"{WP}/api/wp/plugins/keys"))}
     assert keys == {"custom", "youtube"}, f"Key plugins: {keys}"
     message = json.loads(call(f"{WP}/api/wp/plugins/keys/fetch/youtube", {}))["error"]

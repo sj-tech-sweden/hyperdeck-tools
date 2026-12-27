@@ -148,8 +148,8 @@ def send_file(local_path: str, remote_name: str, config: dict) -> bool:
     except SSLError as e:
         logger.error(
             "Nextcloud upload: SSL certificate error. "
-            "If using a self-signed certificate, try using http:// instead of https://, "
-            "or install the certificate on the server. Error: %s", e
+            "The server needs a certificate that this computer trusts. "
+            "Error: %s", e
         )
         return False
     except ConnectionError as e:
@@ -243,8 +243,7 @@ def test_connection(config: dict) -> dict:
             "ok": False,
             "message": (
                 f"SSL certificate error connecting to {server_url}. "
-                "If using a self-signed certificate, try http:// instead of https://, "
-                "or install the certificate on the server."
+                "The server needs a certificate that this computer trusts."
             ),
         }
     except ConnectionError:
