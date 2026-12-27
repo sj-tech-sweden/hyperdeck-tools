@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 from logging.handlers import RotatingFileHandler
 from typing import Any
 
@@ -92,10 +93,24 @@ def restrict_data_file_permissions() -> None:
             logger.warning("Could not restrict who can read %s: %s", path, exc)
 
 
+def _keep_unreadable_file(path: str) -> None:
+    """Move a damaged file aside instead of overwriting it, so that its contents can be repaired by hand."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            json.load(f)
+    except OSError:
+        pass
+    except ValueError:
+        kept = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
+        os.replace(path, kept)
+        logger.error("%s could not be read. It was kept as %s, and a new file was written.", path, kept)
+
+
 def atomic_json_write(file_path: str, data: Any) -> None:
     """Write JSON data atomically using a temp file + rename."""
     dir_name = os.path.dirname(file_path) or "."
     os.makedirs(dir_name, exist_ok=True)
+    _keep_unreadable_file(file_path)
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

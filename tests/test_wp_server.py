@@ -4,7 +4,15 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.backend import wp_server
 from app.backend.wp_server import get_device_settings, update_device_settings
+
+
+@pytest.fixture(autouse=True)
+def saved_presenter(monkeypatch, tmp_path):
+    config_file = tmp_path / "config.json"
+    config_file.write_text('{"webpresenters": {"Main": "1.2.3.4"}}')
+    monkeypatch.setattr(wp_server, "CONFIG_FILE", str(config_file))
 
 
 def test_get_device_settings_includes_status_sections():
@@ -21,7 +29,7 @@ def test_get_device_settings_includes_status_sections():
          patch("app.backend.wp_server.get_version", new=AsyncMock(return_value=payload["version"])), \
          patch("app.backend.wp_server.get_stream_state", new=AsyncMock(return_value=payload["state"])), \
          patch("app.backend.wp_server.get_network", new=AsyncMock(return_value=payload["network"])):
-        result = asyncio.run(get_device_settings("192.168.1.100"))
+        result = asyncio.run(get_device_settings("1.2.3.4"))
 
     assert result["settings"] == payload["settings"]
     assert result["identity"] == payload["identity"]
@@ -36,7 +44,7 @@ def test_get_device_settings_tolerates_partial_failures():
          patch("app.backend.wp_server.get_version", new=AsyncMock(side_effect=RuntimeError("boom"))), \
          patch("app.backend.wp_server.get_stream_state", new=AsyncMock(side_effect=RuntimeError("boom"))), \
          patch("app.backend.wp_server.get_network", new=AsyncMock(side_effect=RuntimeError("boom"))):
-        result = asyncio.run(get_device_settings("192.168.1.100"))
+        result = asyncio.run(get_device_settings("1.2.3.4"))
 
     # The endpoint must still surface settings/identity even if status queries fail.
     assert result["settings"] == {"Video Mode": "Auto"}

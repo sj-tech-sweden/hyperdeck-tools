@@ -163,7 +163,7 @@ def scrape(file_path: str = "app/backend/uploads/schedule.csv") -> list[dict[str
     return items
 ```
 
-The uploaded file is saved to `app/backend/uploads/` before `scrape()` is called. The `file_path` parameter receives the full path to the saved file.
+The uploaded file is saved to `app/backend/uploads/` before `scrape()` is called. The `file_path` parameter receives the full path to the saved file. The file is deleted when `scrape()` has returned.
 
 ### 2. Web Scraper Plugin
 

@@ -25,6 +25,7 @@ from app.backend.auth import router as auth_router
 from app.backend.config_store import ConfigUnreadableError, read_config, update_config
 from app.backend.discovery import discover_web_presenters
 from app.backend.paths import data_path, program_path
+from app.backend.schedule import normalize_schedule_payload
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import (
     atomic_json_write,
@@ -266,6 +267,21 @@ async def wp_sse_events(request: Request):
     return StreamingResponse(event_generator(), media_type="text/event-stream", headers=headers)
 
 
+async def _require_presenter(host: str) -> None:
+    """Only talk to devices in the settings, never to any address that a request names."""
+    if host not in {device["host"] for device in _enumerate_presenters(await _get_config())}:
+        raise HTTPException(status_code=404, detail="This Web Presenter is not in the settings.")
+
+
+async def _refuse_while_live(host: str, action: str, force: bool) -> None:
+    if not force and is_stream_live((await get_stream_state(host)).get("status")):
+        log_wp_apply(host, action, status="blocked", error="device streaming; force required")
+        raise HTTPException(
+            status_code=409,
+            detail="Device is currently streaming. Stop the stream first, or resend with force=true to override.",
+        )
+
+
 # --- Stream Control Routes ---
 
 def _lookup_wp_port(host: str, config: dict[str, Any]) -> int:
@@ -300,8 +316,11 @@ def _wp_action_hosts(config: dict[str, Any], payload: dict[str, Any] | None = No
 async def _run_stream_action(action, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Start or stop streams on all devices at once, so that one offline device delays no other."""
     config = await _get_config()
+    saved_hosts = {device["host"] for device in _enumerate_presenters(config)}
 
     async def _run(host: str) -> dict[str, Any]:
+        if host not in saved_hosts:
+            return {"host": host, "success": False, "error": "This Web Presenter is not in the settings."}
         try:
             return {"host": host, "success": await action(host, port=_lookup_wp_port(host, config))}
         except Exception as e:
@@ -334,6 +353,7 @@ async def wp_stream_stop_all():
 
 @app.get("/api/wp/{host}/settings")
 async def get_device_settings(host: str):
+    await _require_presenter(host)
     try:
         settings = await get_stream_settings(host)
         identity = await get_identity(host)
@@ -384,17 +404,11 @@ async def get_device_settings(host: str):
 
 @app.post("/api/wp/{host}/settings")
 async def update_device_settings(host: str, payload: dict[str, Any]):
+    await _require_presenter(host)
     # Pop the client-side guard flag so it isn't forwarded to the device.
     force = bool(payload.pop("force", False))
     try:
-        live = is_stream_live((await get_stream_state(host)).get("status"))
-        if live and not force:
-            log_wp_apply(host, "device_settings", details=payload, status="blocked",
-                         error="device streaming; force required")
-            raise HTTPException(
-                status_code=409,
-                detail="Device is currently streaming. Stop the stream first, or resend with force=true to override.",
-            )
+        await _refuse_while_live(host, "device_settings", force)
         ok = await set_stream_settings(host, payload)
         if ok:
             # A change that still waits for the stream to end would overwrite this newer one.
@@ -412,6 +426,7 @@ async def update_device_settings(host: str, payload: dict[str, Any]):
 
 @app.get("/api/wp/{host}/audio")
 async def get_device_audio(host: str):
+    await _require_presenter(host)
     try:
         return {"host": host, "audio": await get_audio_settings(host)}
     except Exception as e:
@@ -420,6 +435,7 @@ async def get_device_audio(host: str):
 
 @app.post("/api/wp/{host}/audio")
 async def update_device_audio(host: str, payload: dict[str, Any]):
+    await _require_presenter(host)
     try:
         ok = await set_audio_settings(host, payload)
         if ok:
@@ -435,6 +451,7 @@ async def update_device_audio(host: str, payload: dict[str, Any]):
 
 @app.get("/api/wp/{host}/ui")
 async def get_device_ui(host: str):
+    await _require_presenter(host)
     try:
         return {"host": host, "ui": await get_ui_settings(host)}
     except Exception as e:
@@ -443,6 +460,7 @@ async def get_device_ui(host: str):
 
 @app.post("/api/wp/{host}/ui")
 async def update_device_ui(host: str, payload: dict[str, Any]):
+    await _require_presenter(host)
     try:
         ok = await set_ui_settings(host, payload)
         if ok:
@@ -458,6 +476,7 @@ async def update_device_ui(host: str, payload: dict[str, Any]):
 
 @app.get("/api/wp/{host}/network")
 async def get_device_network(host: str):
+    await _require_presenter(host)
     try:
         return {
             "host": host,
@@ -470,9 +489,15 @@ async def get_device_network(host: str):
 
 @app.post("/api/wp/{host}/network")
 async def update_device_network(host: str, payload: dict[str, Any]):
+    await _require_presenter(host)
+    force = bool(payload.pop("force", False))
     try:
-        index = int(payload.get("index", 0))
-        settings = {k: v for k, v in payload.items() if k != "index"}
+        index = int(payload.pop("index", 0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="index must be a number.") from exc
+    settings = payload
+    try:
+        await _refuse_while_live(host, "device_network", force)
         ok = await set_network_interface(host, index, settings)
         if ok:
             log_wp_apply(host, "device_network", details={"index": index, **settings})
@@ -487,6 +512,7 @@ async def update_device_network(host: str, payload: dict[str, Any]):
 
 @app.post("/api/wp/{host}/label")
 async def update_device_label(host: str, payload: dict[str, Any]):
+    await _require_presenter(host)
     try:
         label = str(payload.get("label", "")).strip()
         if not label:
@@ -504,6 +530,7 @@ async def update_device_label(host: str, payload: dict[str, Any]):
 
 @app.get("/api/wp/{host}/identity")
 async def get_device_identity(host: str):
+    await _require_presenter(host)
     try:
         identity = await get_identity(host)
         version = {}
@@ -518,12 +545,29 @@ async def get_device_identity(host: str):
 
 
 @app.post("/api/wp/{host}/reboot")
-async def reboot_presenter(host: str):
+async def reboot_presenter(host: str, force: bool = False):
+    await _require_presenter(host)
     try:
+        await _refuse_while_live(host, "reboot", force)
         ok = await reboot_device(host)
-        return {"status": "ok" if ok else "failed", "host": host}
+        log_wp_apply(host, "reboot", status="ok" if ok else "rejected")
+        if not ok:
+            raise HTTPException(status_code=502, detail="Device rejected the reboot.")
+        return {"status": "ok", "host": host}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to reboot: {e}")
+        log_wp_apply(host, "reboot", status="error", error=str(e))
+        raise HTTPException(status_code=502, detail=f"Failed to reboot. {describe_error(e)}")
+
+
+@app.delete("/api/wp/{host}/pending-change")
+async def cancel_pending_change(host: str):
+    """Drop the settings that wait for the stream to end."""
+    await _require_presenter(host)
+    clear_wp_pending_change(host)
+    log_wp_apply(host, "pending_change", status="cancelled")
+    return {"status": "ok", "host": host}
 
 
 # --- Active Stream Routes ---
@@ -571,7 +615,7 @@ async def get_schedule():
 @app.post("/api/wp/schedule")
 async def save_schedule(payload: list[dict[str, Any]] | dict[str, Any]):
     """Save schedule data. Accepts a list of events."""
-    data = payload if isinstance(payload, list) else payload.get("events", [])
+    data = normalize_schedule_payload(payload if isinstance(payload, list) else payload.get("events", []))
     atomic_json_write(SCHEDULE_FILE, data)
     return {"status": "ok", "count": len(data)}
 

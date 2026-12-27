@@ -1126,6 +1126,7 @@ async function loadStorageDestinations() {
                         <span class="text-slate-200 font-medium truncate" translate="no">${escHtml(dest.label)}</span>
                         <span class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escHtml(pluginLabel)}</span>
                         ${initialDot}
+                        <span id="sd-conn-text-${escAttr(dest.id)}" class="text-slate-400"></span>
                     </div>
                     <div class="text-xs text-slate-500 mt-0.5">Queue: <span data-storage-queue="${escAttr(dest.id)}"></span></div>
                 </div>
@@ -1135,6 +1136,7 @@ async function loadStorageDestinations() {
                 </div>
             `;
             list.appendChild(row);
+            row.querySelector(`#${CSS.escape(`sd-conn-text-${dest.id}`)}`).textContent = dest.enabled ? 'Testing...' : 'Disabled';
             updateDestinationStatus(dest);
         });
         showStorageQueues(destinations);
@@ -1163,7 +1165,8 @@ function showStorageQueues(destinations) {
         el.dataset.shown = JSON.stringify(queue);
         el.innerHTML = escHtml(text) + (queue.failed > 0 ? `
             <span class="text-rose-400" title="${escAttr((queue.failed_files || []).join('\n'))}">${queue.failed} failed</span>
-            <button type="button" onclick="retryStorageUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Try again</button>` : '');
+            <button type="button" onclick="retryStorageUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Try again</button>
+            <button type="button" onclick="forgetFailedUploads(${jsArg(dest.id)})" class="ec-btn ec-btn--sm ml-1">Give up</button>` : '');
     });
     if (failed > failedUploadsShown) {
         showToast('A recording could not be uploaded to the storage. See Storage under Settings.', 'error', 10000);
@@ -1189,9 +1192,21 @@ async function retryStorageUploads(destId) {
     }
 }
 
+async function forgetFailedUploads(destId) {
+    if (!await askUser('Stop trying to upload the failed files? The copies in your folders are kept.', { confirmLabel: 'Give up', danger: true })) return;
+    try {
+        const res = await hdFetch(`/api/storage-destinations/${encodeURIComponent(destId)}/failed`, { method: 'DELETE' });
+        if (!res.ok) throw new Error();
+        await refreshStorageQueues();
+    } catch (_) {
+        showToast('The server cannot be reached.', 'error');
+    }
+}
+
 async function updateDestinationStatus(dest) {
     const dot = document.getElementById(`sd-conn-dot-${dest.id}`);
-    if (!dot) return;
+    const text = document.getElementById(`sd-conn-text-${dest.id}`);
+    if (!dot || !text) return;
     if (!dest.enabled) {
         dot.className = 'w-1.5 h-1.5 bg-slate-600 rounded-full';
         dot.title = 'Disabled';
@@ -1207,13 +1222,16 @@ async function updateDestinationStatus(dest) {
         const data = await res.json();
         if (data.ok) {
             dot.className = 'w-1.5 h-1.5 bg-emerald-400 rounded-full';
+            text.textContent = 'Online';
             dot.title = 'Online' + (data.message ? ': ' + data.message : '');
         } else {
             dot.className = 'w-1.5 h-1.5 bg-rose-500 rounded-full';
+            text.textContent = 'Offline';
             dot.title = 'Offline' + (data.message ? ': ' + data.message : '');
         }
     } catch (e) {
         dot.className = 'w-1.5 h-1.5 bg-slate-600 rounded-full';
+        text.textContent = 'Status unknown';
         dot.title = 'Status unknown';
     }
 }
@@ -1460,10 +1478,10 @@ async function deleteStorageDestination(destId, label) {
             loadStorageDestinations();
             showToast('Storage removed.', 'success');
         } else {
-            showToast('Delete failed.', 'error');
+            showToast('The storage was not removed.', 'error');
         }
     } catch (e) {
-        showToast('Delete failed: The server cannot be reached.', 'error');
+        showToast('The storage was not removed. The server cannot be reached.', 'error');
     }
 }
 
@@ -2865,7 +2883,7 @@ async function applySettingsGroupsGroup() {
         }
         const results = Array.isArray(data.results) ? data.results : [];
         const successCount = results.filter((r) => r && r.success).length;
-        if (statusEl) statusEl.innerText = `Applied '${name}' to ${successCount}/${results.length} decks.`;
+        if (statusEl) statusEl.innerText = describeAppliedSettings(`Applied '${name}' to ${successCount}/${results.length} decks.`, results);
     } catch (_) {
         if (statusEl) statusEl.innerText = 'Apply failed: The server cannot be reached.';
     }
@@ -2927,7 +2945,7 @@ async function applySettingsGroupsDraftToSelected() {
             return;
         }
         const successCount = Number(data.success_count || 0);
-        if (statusEl) statusEl.innerText = `Sent to ${successCount}/${targets.length} decks.`;
+        if (statusEl) statusEl.innerText = describeAppliedSettings(`Sent to ${successCount}/${targets.length} decks.`, data.results || []);
     } catch (_) {
         if (statusEl) statusEl.innerText = 'Apply failed: The server cannot be reached.';
     }
@@ -3011,6 +3029,23 @@ function formatDeckCard() {
 
     const modal = document.getElementById('deck-format-confirm-modal');
     modal?.classList.remove('hidden');
+    showUncopiedRecordings(pendingDeckFormatRequest);
+}
+
+/** Warn before a format when the card holds recordings that have not been copied. */
+async function showUncopiedRecordings(request) {
+    const el = document.getElementById('deck-format-confirm-copied');
+    el.innerText = 'Checking if the recordings have been copied…';
+    let message = 'Could not check if the recordings on this card have been copied.';
+    try {
+        const path = `/api/control/${encodeURIComponent(request.host)}/recordings?slot_id=${encodeURIComponent(request.slotId)}`;
+        const res = await hdFetch(path);
+        if (res.ok) {
+            const missing = (await res.json()).recordings.filter(item => item.transfer_status !== 'completed');
+            message = missing.length > 0 ? `Not copied from this card yet: ${missing.map(item => item.name).join(', ')}` : '';
+        }
+    } catch (_) { /* The message says that it could not be checked. */ }
+    if (pendingDeckFormatRequest === request) el.innerText = message;
 }
 
 function closeDeckFormatConfirmDialog() {
@@ -3905,7 +3940,7 @@ async function saveDeckSettings() {
 
         const failed = (data.results || []).filter(r => !r.success);
         if (failed.length > 0) {
-            if (statusEl) statusEl.innerText = `${failed.length} settings rejected by device.`;
+            if (statusEl) statusEl.innerText = `Not accepted by the device: ${refusedSettings(failed)}.`;
         } else {
             if (statusEl) statusEl.innerText = 'Settings applied successfully.';
             // Refresh only the current-values panel by re-fetching configuration.
@@ -3929,40 +3964,59 @@ async function saveDeckSettings() {
     }
 }
 
+const DECK_SETTING_LABELS = {
+    'file format': 'File format',
+    'video input': 'Video input',
+    'audio input': 'Audio input',
+    'audio codec': 'Audio codec',
+    'default standard': 'Default standard',
+    'audio input channels': 'Audio input channels',
+    'timecode input': 'Timecode input',
+    'timecode output': 'Timecode output',
+    'timecode preset': 'Timecode preset',
+    'audio meters': 'Audio meters',
+    'reel': 'Reel',
+    'scene id': 'Scene ID',
+    'shot type': 'Shot type',
+    'take': 'Take',
+    'take scenario': 'Take scenario',
+    'take auto inc': 'Take auto increment',
+    'good take': 'Good take',
+    'environment': 'Environment',
+    'day night': 'Day/Night',
+    'project name': 'Project name',
+    'camera': 'Camera',
+    'director': 'Director',
+    'camera operator': 'Camera operator',
+};
+
+/** The names of the settings that a deck refused, from the answer to a change of its configuration. */
+function refusedSettings(results) {
+    return (results || []).filter(result => !result.success).map(result => {
+        const key = String(result.command || '').split(':')[1]?.trim() || '';
+        return translateText(DECK_SETTING_LABELS[key] || key);
+    }).join(', ');
+}
+
+/** Tell how many decks took over the settings, and which did not and why. */
+function describeAppliedSettings(message, results) {
+    const failed = results.filter(result => !result.success).map(result => {
+        const name = configuredDecks().find(([, host]) => host === result.host)?.[0] || result.host;
+        const reason = refusedSettings(result.results) || translateText('no contact');
+        return `${name} (${reason})`;
+    });
+    return [message, failed.length > 0 ? `Failed: ${failed.join(', ')}.` : ''].filter(Boolean).map(translateText).join(' ');
+}
+
 function _renderCurrentSettingsPanel(settings) {
     const currentEl = document.getElementById('deck-settings-current');
     if (!currentEl) return;
-    const LABELS = {
-        'file format': 'File format',
-        'video input': 'Video input',
-        'audio input': 'Audio input',
-        'audio codec': 'Audio codec',
-        'default standard': 'Default standard',
-        'audio input channels': 'Audio input channels',
-        'timecode input': 'Timecode input',
-        'timecode output': 'Timecode output',
-        'timecode preset': 'Timecode preset',
-        'audio meters': 'Audio meters',
-        'reel': 'Reel',
-        'scene id': 'Scene ID',
-        'shot type': 'Shot type',
-        'take': 'Take',
-        'take scenario': 'Take scenario',
-        'take auto inc': 'Take auto increment',
-        'good take': 'Good take',
-        'environment': 'Environment',
-        'day night': 'Day/Night',
-        'project name': 'Project name',
-        'camera': 'Camera',
-        'director': 'Director',
-        'camera operator': 'Camera operator',
-    };
     let html = '<span class="block font-semibold text-slate-500 tracking-wide uppercase text-xs mb-1.5">Current values on the deck</span>';
-    const knownKeys = Object.keys(LABELS);
+    const knownKeys = Object.keys(DECK_SETTING_LABELS);
     knownKeys.forEach(key => {
         if (settings[key] !== undefined) {
-            // LABELS[key] is a static string — escHtml applied to the device value only
-            html += `<div class="flex justify-between"><span class="text-slate-500">${LABELS[key]}</span><span class="text-slate-300">${escHtml(settings[key])}</span></div>`;
+            // DECK_SETTING_LABELS[key] is a static string — escHtml applied to the device value only
+            html += `<div class="flex justify-between"><span class="text-slate-500">${DECK_SETTING_LABELS[key]}</span><span class="text-slate-300">${escHtml(settings[key])}</span></div>`;
         }
     });
     Object.keys(settings).filter(k => !knownKeys.includes(k)).forEach(key => {
@@ -4497,7 +4551,9 @@ function renderWpPresenterCards() {
             eventInfoHtml = `<div class="text-xs mb-2 text-slate-500">Active event: <span class="text-slate-100" translate="no">${escHtml(eventTitle)}</span></div>`;
         }
         if (state.pending_change) {
-            eventInfoHtml += '<div class="text-xs text-amber-300 mb-2">New settings are sent when the stream ends.</div>';
+            eventInfoHtml += `<div class="flex flex-wrap items-center gap-2 text-xs text-amber-300 mb-2"><span>New settings are sent when the stream ends.</span><button onclick="wpCancelPendingChange(${jsArg(host)})" class="ec-btn ec-btn--sm">Do not send</button></div>`;
+        } else if (state.change_rejected) {
+            eventInfoHtml += '<div class="text-xs text-rose-400 mb-2">The device refused the new settings. Check them and send them again.</div>';
         }
 
         const card = document.createElement('div');
@@ -4627,6 +4683,16 @@ function wpStreamStart(host) {
 async function wpStreamStop(host) {
     if (!await askUser(`End the stream on ${wpDeviceName(host)}?`, { confirmLabel: 'End stream', danger: true })) return;
     await wpControlStreams('stop', 'Stream ended', { hosts: [host] });
+}
+
+async function wpCancelPendingChange(host) {
+    try {
+        await wpSend(`/api/wp/${encodeURIComponent(host)}/pending-change`, undefined, 'DELETE');
+        showToast('The new settings will not be sent.', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+    setTimeout(loadWpState, 500);
 }
 
 async function wpStartAll() {
@@ -4769,7 +4835,7 @@ async function wpOpenSettings(host) {
     content.innerHTML = '<div class="text-slate-500">Loading settings...</div>';
     modal.classList.remove('hidden');
 
-    const url = wpApiUrl(`/api/wp/${host}/settings`);
+    const url = wpApiUrl(`/api/wp/${encodeURIComponent(host)}/settings`);
     try {
         const res = await fetch(url);
         if (!res.ok) {
@@ -4898,7 +4964,7 @@ async function wpSaveDeviceSettings(host) {
         }
         cleaned.force = true;
     }
-    const url = wpApiUrl(`/api/wp/${host}/settings`);
+    const url = wpApiUrl(`/api/wp/${encodeURIComponent(host)}/settings`);
     if (resultEl) resultEl.textContent = 'Saving...';
     try {
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cleaned) });
@@ -4923,7 +4989,7 @@ async function wpSaveDeviceSettings(host) {
 }
 
 async function wpPostDeviceSection(host, section, payload) {
-    const url = wpApiUrl(`/api/wp/${host}/${section}`);
+    const url = wpApiUrl(`/api/wp/${encodeURIComponent(host)}/${section}`);
     const resultEl = document.getElementById('wpds-result');
     if (resultEl) resultEl.textContent = 'Saving...';
     try {
@@ -4952,9 +5018,14 @@ async function wpSaveDeviceLabel(host) {
 }
 
 async function wpSaveDeviceNetwork(host, idx) {
+    if (!await askUser(
+        `Change the network settings of ${wpDeviceName(host)}? A stream in progress may be cut off, and the device can get another address.`,
+        { confirmLabel: 'Change', danger: true }
+    )) return;
     const getVal = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
     const payload = {
         index: idx,
+        force: true, // The question above has warned about a stream in progress.
         'Dynamic IP': getVal(`wpds-net-dhcp-${idx}`),
         'Static Addresses': getVal(`wpds-net-addr-${idx}`),
         'Static Gateway': getVal(`wpds-net-gw-${idx}`),

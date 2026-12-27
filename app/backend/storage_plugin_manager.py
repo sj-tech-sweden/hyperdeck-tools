@@ -114,6 +114,8 @@ def _parse_config_fields_ast(node: ast.List | ast.Tuple) -> list[dict[str, Any]]
 
 # Shown instead of a saved password. Sending it back means "keep the saved one".
 SECRET_MASK = "********"
+# The fields that decide which server a password is sent to.
+_ADDRESS_KEYS = ("server_url", "endpoint_url", "server")
 _SECRET_KEY_PATTERN = re.compile(r"password|passphrase|secret|token", re.IGNORECASE)
 
 
@@ -136,11 +138,22 @@ def mask_destination_secrets(dest: dict[str, Any]) -> dict[str, Any]:
 
 
 def restore_saved_secrets(plugin_type: str, config: Any, saved: dict[str, Any] | None) -> dict[str, Any]:
-    """Return *config* with every masked value replaced by the saved one."""
+    """Return *config* with every masked value replaced by the saved one.
+
+    Raises ValueError if the storage has another address than the saved one, because the saved password
+    would then be sent to a server that it was never meant for.
+    """
+    config = dict(config or {})
     saved_config = (saved.get("config") or {}) if saved and saved.get("plugin_type") == plugin_type else {}
+    if SECRET_MASK in config.values() and any(
+        str(config.get(key) or "").strip().rstrip("/") != str(saved_config.get(key) or "").strip().rstrip("/")
+        for key in _ADDRESS_KEYS
+        if key in config or key in saved_config
+    ):
+        raise ValueError("Enter the password again, because the address was changed.")
     return {
         key: saved_config.get(key, "") if value == SECRET_MASK else value
-        for key, value in dict(config or {}).items()
+        for key, value in config.items()
     }
 
 
@@ -263,6 +276,14 @@ class StorageTransferQueue:
             self._start(item)
         return len(failed)
 
+    def forget_failed(self) -> int:
+        """Give up the failed uploads. Returns how many there were."""
+        failed = [item for item in self._unfinished if item["state"] == "failed"]
+        for item in failed:
+            self._unfinished.remove(item)
+        _save_queues()
+        return len(failed)
+
     def _start(self, item: dict[str, str]) -> None:
         item["state"] = "pending"
         _save_queues()
@@ -312,10 +333,10 @@ def resume_unfinished_uploads() -> None:
         return
     for dest in load_storage_destinations():
         for item in waiting.get(dest.get("id"), []):
-            if os.path.exists(item["local_path"]):
-                get_or_create_queue(dest["id"], dest.get("max_concurrent", 1)).queue_transfer(
-                    item["local_path"], item["remote_name"]
-                )
+            # Also when the file is missing: its drive may not be connected yet, and the upload is tried again later.
+            get_or_create_queue(dest["id"], dest.get("max_concurrent", 1)).queue_transfer(
+                item["local_path"], item["remote_name"]
+            )
 
 
 # Global queue registry: dest_id -> StorageTransferQueue

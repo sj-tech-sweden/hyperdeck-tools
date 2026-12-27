@@ -124,6 +124,7 @@ async def _wp_poll_single_presenter(
                 "streaming": state.get("status") == "Streaming",
                 "live": is_stream_live(state.get("status")),
                 "pending_change": get_wp_pending_change(host) is not None,
+                "change_rejected": host in _rejected_changes,
                 "status": state.get("status", "Unknown"),
                 "duration": state.get("duration", ""),
                 "bitrate": state.get("bitrate", "0"),
@@ -332,6 +333,8 @@ def _resolve_event_stream_config(event: dict[str, Any]) -> dict[str, Any]:
 
 _wp_pending_changes: dict[str, dict[str, Any]] = {}
 _pending_lock = threading.Lock()
+# Devices that refused their queued change. Shown on the page until new settings are sent.
+_rejected_changes: set[str] = set()
 
 
 def _load_pending_changes() -> dict[str, dict[str, Any]]:
@@ -352,6 +355,7 @@ def _load_pending_changes() -> dict[str, dict[str, Any]]:
 
 
 def enqueue_wp_pending_change(host: str, settings: dict[str, Any]) -> None:
+    _rejected_changes.discard(host)
     with _pending_lock:
         _wp_pending_changes[host] = dict(settings)
         data = dict(_wp_pending_changes)
@@ -364,6 +368,7 @@ def get_wp_pending_change(host: str) -> dict[str, Any] | None:
 
 
 def clear_wp_pending_change(host: str) -> None:
+    _rejected_changes.discard(host)
     with _pending_lock:
         if _wp_pending_changes.pop(host, None) is None:
             return
@@ -505,6 +510,7 @@ async def _wp_monitor_loop() -> None:
     while _wp_monitor_stop_event is not None and not _wp_monitor_stop_event.is_set():
         config = _load_runtime_config()
         presenters = config.get("webpresenters", {})
+        active_hosts: set[str] = set()
         if isinstance(presenters, dict) and presenters:
             await asyncio.gather(
                 *[
@@ -517,7 +523,6 @@ async def _wp_monitor_loop() -> None:
                 ],
                 return_exceptions=True,
             )
-            active_hosts = set()
             for name, host in presenters.items():
                 if isinstance(host, str):
                     active_hosts.add(host)
@@ -537,6 +542,9 @@ async def _wp_monitor_loop() -> None:
         # Apply queued changes for devices that are now idle.
         pending = _load_pending_changes()
         for host, queued_settings in list(pending.items()):
+            if active_hosts and host not in active_hosts:
+                clear_wp_pending_change(host)  # The device was removed from the settings.
+                continue
             state = global_presenter_state_cache.get(host, {})
             if state.get("connected") and not _is_live(state):
                 port = state.get("port", WP_PORT)
@@ -549,10 +557,13 @@ async def _wp_monitor_loop() -> None:
                             break
                 try:
                     ok = await set_stream_settings(host, queued_settings, port=port)
+                    # A device that refuses a setting refuses it every time, so do not try again.
+                    clear_wp_pending_change(host)
+                    log_wp_apply(host, "pending_change", details=queued_settings, status="ok" if ok else "rejected")
                     if ok:
                         logger.info("Applied queued change to %s", host)
-                        clear_wp_pending_change(host)
                     else:
+                        _rejected_changes.add(host)
                         logger.warning("Device %s rejected queued change", host)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to apply queued change to %s: %s", host, e)
