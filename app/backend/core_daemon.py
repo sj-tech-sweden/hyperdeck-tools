@@ -10,6 +10,7 @@ import string
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_EVENT_FILE = data_path("active_event.json")
 CONFIG_FILE = data_path("config.json")
+STAGEWIRE_FILE = data_path("stagewire.json")
 
 # Shared runtime cache for deck state snapshots exposed via /api/state.
 global_deck_state_cache: dict[str, dict[str, Any]] = {}
@@ -36,6 +38,8 @@ _background_tasks: set[asyncio.Task] = set()
 VIDEO_EXTENSIONS = (".mov", ".mp4", ".mxf")
 # How long to wait between two listings, to see which clips are still being written.
 GROWTH_CHECK_SECONDS = 1.0
+# How often to ask a deck how long it can still record.
+REMAINING_TIME_SECONDS = 10.0
 
 # Local names claimed by running transfers. A download is only visible under its
 # final name once complete, so two decks stopping together must not pick the same.
@@ -120,7 +124,7 @@ def _resolve_deck_stage(config: dict[str, Any], deck_name: str) -> str:
 
 FILENAME_TOKENS = frozenset({
     "deck_name", "stage", "slot_id", "planned_title", "original_base", "ext",
-    "year", "month", "day", "hour", "minute", "second", "weekday_sv3",
+    "year", "month", "day", "hour", "minute", "second", "weekday_sv3", "job",
 })
 
 
@@ -149,6 +153,15 @@ def _relative_path(name: str) -> str:
     return "/".join(part for part in parts if part not in ("", ".", ".."))
 
 
+def stagewire_job_title() -> str:
+    """Return the name of the job that was chosen in Stagewire, or nothing."""
+    try:
+        with open(STAGEWIRE_FILE, encoding="utf-8") as f:
+            return str((json.load(f).get("job") or {}).get("title") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def generate_target_filename(
     deck_name: str,
     template: str,
@@ -164,9 +177,15 @@ def generate_target_filename(
     safe_deck_name = _filename_safe(deck_name)
     title_context = get_live_event_title() if title is None else title
 
+    job = _filename_safe(stagewire_job_title()) if "{job}" in template else ""
+    if not job:
+        # Without a job, what separates it from the rest of the name goes too.
+        template = re.sub(r"\{job\}[ _-]*", "", template)
+
     # Smart fallback: no event context -> timestamp + deck.
     if not title_context:
-        return f"{now.strftime('%Y%m%d_%H%M')}_{safe_deck_name}{ext or '.mov'}"
+        name = f"{now.strftime('%Y%m%d_%H%M')}_{safe_deck_name}{ext or '.mov'}"
+        return _relative_path(f"{job}{'/' if '{job}/' in template else '_'}{name}") if job else name
 
     tokens = {
         "deck_name": safe_deck_name,
@@ -182,6 +201,7 @@ def generate_target_filename(
         "minute": now.strftime("%M"),
         "second": now.strftime("%S"),
         "weekday_sv3": get_weekday_sv3(now),
+        "job": job,
     }
     try:
         rendered = template.format(**tokens)
@@ -948,6 +968,19 @@ def _refresh_active_event(config: dict[str, Any]) -> None:
         logger.exception("Could not update the active event")
 
 
+async def _check_remaining_time(host: str, slot_id: str, runtime: dict[str, Any]) -> None:
+    """Note how long the deck can still record in the slot that it uses."""
+    now = time.monotonic()
+    if runtime.get("remaining_slot") == slot_id and now - runtime["remaining_checked_at"] < REMAINING_TIME_SECONDS:
+        return
+    runtime.update(remaining_slot=slot_id, remaining_checked_at=now, remaining_seconds=None)
+    # An empty slot, or none, is an answer without a time.
+    with suppress(OSError, ValueError, asyncio.TimeoutError):
+        info = parse_hyperdeck_response(await send_hyperdeck_command(host, f"slot info: slot id: {slot_id}"))
+        if _is_success_code(info.get("_code", 0)) and info.get("status") == "mounted":
+            runtime["remaining_seconds"] = int(info["recording time"]) if "recording time" in info else None
+
+
 async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -> None:
     runtime = _runtime_state.setdefault(host, {
         "was_recording": False,
@@ -1010,6 +1043,7 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
                     _trigger_transfer_for_stop(deck_name, host, slot_id, started_at, config, clips_before, title)
                 )
             runtime["was_recording"] = is_recording
+            await _check_remaining_time(host, slot_id, runtime)
         else:
             runtime["poll_failures"] = int(runtime.get("poll_failures", 0) or 0) + 1
             transport_status_display = str(runtime.get("last_transport_status") or "Configured")
@@ -1045,6 +1079,7 @@ async def _poll_single_deck(deck_name: str, host: str, config: dict[str, Any]) -
         "file": transfer_file if is_transferring else existing.get("file", ""),
         "transfer_eta_seconds": transfer_eta_seconds if is_transferring else existing.get("transfer_eta_seconds"),
         "transfer_error": str(runtime.get("transfer_error") or ""),
+        "remaining_recording_seconds": runtime.get("remaining_seconds") if connected else None,
     }
 
 

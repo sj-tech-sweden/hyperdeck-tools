@@ -288,6 +288,8 @@ def test_recording_that_goes_on_in_the_other_slot_is_copied_from_both(ftp, deck_
     copied = []
 
     async def _transport(host, command, port=9993, timeout=5.0):
+        if command.startswith("slot info"):
+            return "202 slot info:\r\nstatus: mounted\r\nrecording time: 5400\r\n"
         return f"208 transport info:\r\nstatus: {next(replies)}\r\nslot id: {next(slots)}\r\n"
 
     async def _transfer(deck_name, host, slot_id, *args):
@@ -303,6 +305,7 @@ def test_recording_that_goes_on_in_the_other_slot_is_copied_from_both(ftp, deck_
 
     asyncio.run(_session())
     assert copied == ["1", "2"]
+    assert cd.global_deck_state_cache["deck"]["remaining_recording_seconds"] == 5400
 
 
 @pytest.fixture()

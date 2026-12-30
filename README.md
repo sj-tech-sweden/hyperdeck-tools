@@ -310,6 +310,23 @@ If you want a starting point, duplicate and edit the bundled template workbook:
 
 - [templates/schedule_template.xlsx](templates/schedule_template.xlsx)
 
+## Stagewire
+
+HyperDeck Tools can connect directly to [Stagewire](https://github.com/sj-tech-sweden/stagewire), without
+Stagewire Link:
+
+1. Press **Stagewire** at the top of the page, and type the address that you open Stagewire on.
+2. Press **Open Stagewire**, check that the code is the same, and allow it. This takes an editor or an admin.
+3. Choose the job.
+
+The stream destinations and keys of the job then become stream profiles on the Web Presenter tab. They follow
+the plan, but nothing is sent to a device until you apply the profile or an event does. Stagewire gets the status
+of the devices and how long the decks can still record. If you change a destination here, it is sent to Stagewire
+for approval. Changed keys are never sent back.
+
+A device belongs to one in the plan when it has the same name or IP address. The connection goes out from
+HyperDeck Tools, so no port has to be opened. More in [docs/stagewire-integration.md](docs/stagewire-integration.md).
+
 ## The active event
 
 Recordings are named by the active event. Under **Settings → Stages**:
@@ -329,6 +346,7 @@ Naming template supports tokens including:
 - `{ext}`
 - `{year}` `{month}` `{day}` `{weekday_sv3}`
 - `{hour}` `{minute}` `{second}`
+- `{job}`, the job that is chosen in Stagewire (empty without one)
 
 ## Notes
 

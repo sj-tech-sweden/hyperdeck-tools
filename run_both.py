@@ -145,8 +145,8 @@ def main():
     hd_reload = args.reload or os.environ.get("HD_RELOAD", "").lower() in ("1", "true")
     wp_reload = args.reload or os.environ.get("WP_RELOAD", "").lower() in ("1", "true")
     env = os.environ.copy()
-    # The services need both ports to recognise each other's web page.
-    env.update(HD_PORT=str(args.hd_port), WP_PORT=str(args.wp_port))
+    # The services use these to recognise each other's web page, and to ask each other what the devices do.
+    env.update(HD_HOST=args.hd_host, HD_PORT=str(args.hd_port), WP_HOST=args.wp_host, WP_PORT=str(args.wp_port))
     python = sys.executable
 
     # Pre-flight: free any busy ports so we don't error out.

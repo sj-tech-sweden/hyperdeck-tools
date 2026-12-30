@@ -7,7 +7,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 RUNTIME_FILES = """
 import json
-from app.backend import core_daemon, server, stagewire_integration, storage_plugin_manager
+from app.backend import core_daemon, server, stagewire_client, stagewire_integration, storage_plugin_manager
 from app.backend import transfer_log, wp_audit, wp_daemon, wp_server
 from app.backend.plugins.keys import custom, youtube
 print(json.dumps([
@@ -18,6 +18,7 @@ print(json.dumps([
     wp_daemon.CONFIG_FILE, wp_daemon.SCHEDULE_FILE, wp_daemon.ACTIVE_EVENT_FILE,
     wp_daemon.STREAM_PROFILES_FILE, wp_daemon.PENDING_CHANGES_FILE,
     stagewire_integration.STREAM_PROFILES_FILE, stagewire_integration.STAGEWIRE_LABELS_FILE,
+    stagewire_client.STREAM_PROFILES_FILE, stagewire_client.STAGEWIRE_FILE, core_daemon.STAGEWIRE_FILE,
     transfer_log.TRANSFERS_FILE, wp_audit.AUDIT_LOG, custom.ACTIVE_STREAM_FILE, youtube.YOUTUBE_CONFIG_FILE,
 ]))
 """

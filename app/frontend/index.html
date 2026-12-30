@@ -25,6 +25,7 @@
             <div class="ml-auto flex items-center gap-1">
                 <button id="btn-language" type="button" class="ec-btn ec-btn--flat" translate="no"></button>
                 <button onclick="toggleTheme()" title="Light or dark" class="ec-btn ec-btn--flat"><span class="icon icon-theme" aria-hidden="true"></span><span class="sr-only">Light or dark</span></button>
+                <button id="btn-stagewire" onclick="openStagewireModal()" title="Stagewire" class="ec-btn ec-btn--flat"><span class="icon icon-calendar" aria-hidden="true"></span><span class="sr-only md:not-sr-only" translate="no">Stagewire</span></button>
                 <button id="btn-change-password" onclick="openPasswordModal()" title="Change password" class="ec-btn ec-btn--flat"><span class="icon icon-key" aria-hidden="true"></span><span class="sr-only md:not-sr-only">Change password</span></button>
                 <button onclick="logOut()" title="Log out" class="ec-btn ec-btn--flat"><span class="icon icon-logout" aria-hidden="true"></span><span class="sr-only md:not-sr-only">Log out</span></button>
             </div>
@@ -201,6 +202,7 @@
                             <button onclick="insertToken('{month}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{month}</b> - MM (01-12)</button>
                             <button onclick="insertToken('{day}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{day}</b> - DD (01-31)</button>
                             <button onclick="insertToken('{weekday_sv3}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{weekday_sv3}</b> - Swedish weekday (man, tis...)</button>
+                            <button onclick="insertToken('{job}')" class="text-left text-brand-400 hover:text-brand-300 cursor-pointer truncate"><b class="text-slate-200">{job}</b> - Job in Stagewire</button>
                         </div>
                     </div>
                 </div>
@@ -1235,6 +1237,50 @@
                 <button type="submit" class="ec-btn ec-btn--primary">Change password</button>
             </div>
         </form>
+    </div>
+
+    <!-- Stagewire Modal -->
+    <div id="stagewire-modal" role="dialog" aria-modal="true" aria-labelledby="stagewire-title" class="hidden fixed inset-0 bg-scrim/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto z-50">
+        <div class="bg-slate-900 border border-slate-800 rounded-lg max-w-lg w-full p-6 shadow-2xl">
+            <div class="flex items-center justify-between">
+                <h3 id="stagewire-title" class="text-lg font-semibold text-slate-100" translate="no">Stagewire</h3>
+                <button type="button" onclick="closeStagewireModal()" aria-label="Close" class="text-slate-400 hover:text-slate-100 cursor-pointer text-xl"><span class="icon icon-close" aria-hidden="true"></span></button>
+            </div>
+            <p id="stagewire-problem" role="alert" class="hidden mt-3 text-sm text-amber-300"></p>
+
+            <form id="stagewire-off" onsubmit="connectStagewire(event)" class="hidden mt-3">
+                <p class="mb-4 text-sm text-slate-400">Get the stream destinations and keys of a job, and show in Stagewire what the devices do.</p>
+                <label class="block text-xs text-slate-400">Address of Stagewire
+                    <input id="stagewire-address" type="text" required placeholder="stagewire.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" class="ec-input mt-1">
+                </label>
+                <div class="flex justify-end border-t border-slate-800 pt-4 mt-4">
+                    <button id="btn-stagewire-connect" type="submit" class="ec-btn ec-btn--primary">Connect</button>
+                </div>
+            </form>
+
+            <div id="stagewire-waiting" class="hidden mt-3">
+                <p class="text-sm text-slate-400">Open Stagewire, check that it shows this code, and allow it. You must be an editor or an admin there.</p>
+                <p id="stagewire-code" class="my-4 text-center font-mono text-2xl font-semibold text-slate-100" translate="no"></p>
+                <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
+                    <button type="button" onclick="cancelStagewire()" class="ec-btn">Cancel</button>
+                    <a id="stagewire-link" target="_blank" rel="noopener" class="ec-btn ec-btn--primary">Open Stagewire</a>
+                </div>
+            </div>
+
+            <div id="stagewire-on" class="hidden mt-3">
+                <div id="stagewire-status" class="space-y-1 text-sm text-slate-300"></div>
+                <div id="stagewire-choose" class="mt-4">
+                    <label class="block text-xs text-slate-400">Find a job
+                        <input id="stagewire-search" type="search" autocomplete="off" oninput="searchStagewireJobs()" class="ec-input mt-1">
+                    </label>
+                    <div id="stagewire-jobs" class="mt-2 max-h-56 overflow-y-auto text-sm"></div>
+                </div>
+                <div class="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-4">
+                    <button type="button" onclick="disconnectStagewire()" class="ec-btn ec-btn--soft ec-btn--danger">Disconnect</button>
+                    <button id="btn-stagewire-again" type="button" onclick="connectStagewire()" class="hidden ec-btn ec-btn--primary">Sign in again</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Guide Modal -->

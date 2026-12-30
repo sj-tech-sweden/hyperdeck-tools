@@ -16,6 +16,8 @@ def logged_in(request, monkeypatch):
 def own_data_files(monkeypatch, tmp_path):
     """Keep what tests plan and copy out of the real data folder."""
     monkeypatch.setattr("app.backend.server.PLANNED_PLAYBACK_FILE", str(tmp_path / "planned_playback.json"))
+    monkeypatch.setattr("app.backend.stagewire_client.STAGEWIRE_FILE", str(tmp_path / "stagewire.json"))
+    monkeypatch.setattr("app.backend.core_daemon.STAGEWIRE_FILE", str(tmp_path / "stagewire.json"))
     monkeypatch.setattr("app.backend.transfer_log.TRANSFERS_FILE", str(tmp_path / "transfers.json"))
 
 

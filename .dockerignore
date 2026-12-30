@@ -30,6 +30,9 @@ app/backend/planned_playback.json.lock
 app/backend/active_event.json
 app/backend/active_stream.json
 app/backend/stream_profiles.json
+app/backend/stream_profiles.json.lock
+app/backend/stagewire.json
+app/backend/stagewire.json.lock
 app/backend/youtube_config.json
 app/backend/stagewire_labels.json
 app/backend/transfers.json

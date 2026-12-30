@@ -102,7 +102,7 @@ class Deck:
             slot = command.rpartition(" ")[2]
             if slot not in self.cards:
                 return "109 out of range\n"
-            return f"202 slot info:\nslot id: {slot}\nstatus: mounted\n\n"
+            return f"202 slot info:\nslot id: {slot}\nstatus: mounted\nrecording time: 5400\n\n"
         elif command == "clips get":
             clips = [f"{n}: {name} 00:00:00:00 00:00:10:00\n" for n, name in enumerate(self.cards["1"], 1)]
             return f"205 clips info:\nclip count: {len(clips)}\n{''.join(clips)}\n"

@@ -1,4 +1,27 @@
-# Stagewire integration API
+# Stagewire
+
+There are two ways to connect Stagewire. In both, HyperDeck Tools is what talks to the devices.
+
+- **Directly**, from the **Stagewire** button on the page. HyperDeck Tools connects out to Stagewire.
+- **Through Stagewire Link**, which reads the integration API below.
+
+Use one of them for a job, not both. Otherwise the devices are reported twice.
+
+## The direct connection
+
+Signing in gives HyperDeck Tools a session of the person who allowed it, and the app registers itself among the
+Link utilities in Stagewire. It gets a key of its own there, which works until the app is removed.
+
+- `stagewire.json` in the data folder holds the key, the session and the chosen job. Only the service account can
+  read it. The keys are never shown on the page or written to the log.
+- The session lasts 30 days from its last use. After that, only choosing another job needs a new sign-in.
+- The plan is asked for every 30 seconds, so a change in Stagewire can take that long to arrive.
+- Stream profiles from Stagewire are named after the device and the destination. A value that you change here stays
+  until the same value changes in Stagewire. A destination that is removed from the plan stays as a profile of your
+  own. When you choose another job, or disconnect, the profiles from the first job are removed.
+- Status is sent when it changes, and at least every 10 seconds.
+
+# Integration API
 
 A small, read-mostly REST surface under `/api/integration/stagewire` that lets
 Stagewire discover Blackmagic devices, read live telemetry, and manage stream

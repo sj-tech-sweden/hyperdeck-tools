@@ -83,6 +83,7 @@ def restrict_data_file_permissions() -> None:
         "auth.json",
         "config.json",
         "schedule.json",
+        "stagewire.json",
         "stream_profiles.json",
         "wp_apply_log.jsonl",
         "wp_pending_changes.json",

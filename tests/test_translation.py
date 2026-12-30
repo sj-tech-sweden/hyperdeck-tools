@@ -21,6 +21,7 @@ SAME_IN_SWEDISH = {
     "Nextcloud", "Amazon S3", "SharePoint / OneDrive", "YouTube Live",
     "localhost", "- .mov/.mp4", "- MM (01-12)", "- DD (01-31)",
     "Gateway", "Server", "Region", "Access Key ID", "Secret Access Key", "{0} Mbit/s", "{0} kbit/s", "H.264High",
+    "{0} min", "{0} h {0} min", "Stagewire", "stagewire.example.com",
     # Names on the pages of Google, which the YouTube guide points to.
     "Google Cloud Console", "APIs & Services > Library", "APIs & Services > Credentials", "Create", "Enable",
     "Create Credentials > OAuth client ID", "User Type:", "External", "Web application", "Authorized redirect URIs",
