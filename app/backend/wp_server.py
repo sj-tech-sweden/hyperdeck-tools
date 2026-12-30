@@ -27,6 +27,8 @@ from app.backend.config_store import ConfigUnreadableError, read_config, update_
 from app.backend.discovery import discover_web_presenters
 from app.backend.paths import data_path, program_path
 from app.backend.stagewire_integration import router as stagewire_integration_router
+from app.backend.stream_profiles import load_profiles, update_profiles
+from app.backend.stream_profiles import save_profile as store_profile
 from app.backend.utils import (
     atomic_json_write,
     describe_error,
@@ -641,53 +643,28 @@ STREAM_PROFILES_FILE = data_path("stream_profiles.json")
 
 @app.get("/api/wp/profiles")
 async def list_profiles():
-    if os.path.exists(STREAM_PROFILES_FILE):
-        try:
-            with open(STREAM_PROFILES_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
+    return load_profiles(STREAM_PROFILES_FILE)
 
 
 @app.post("/api/wp/profiles")
 async def save_profile(payload: dict[str, Any]):
-    profiles = []
-    if os.path.exists(STREAM_PROFILES_FILE):
-        try:
-            with open(STREAM_PROFILES_FILE, "r", encoding="utf-8") as f:
-                profiles = json.load(f)
-        except Exception:
-            pass
-
     name = str(payload.get("name", "")).strip()
     if not name:
         import uuid
         name = f"profile_{str(uuid.uuid4())[:8]}"
-
     settings = payload.get("settings", {})
-    existing_idx = next((i for i, p in enumerate(profiles) if p.get("name") == name), None)
-    profile = {"name": name, "settings": settings}
-    if existing_idx is not None:
-        profiles[existing_idx] = profile
-    else:
-        profiles.append(profile)
-
-    atomic_json_write(STREAM_PROFILES_FILE, profiles)
+    await asyncio.to_thread(
+        update_profiles, STREAM_PROFILES_FILE, lambda profiles: store_profile(profiles, name, settings)
+    )
     return {"status": "ok", "name": name}
 
 
 @app.delete("/api/wp/profiles/{name}")
 async def delete_profile(name: str):
-    profiles = []
-    if os.path.exists(STREAM_PROFILES_FILE):
-        try:
-            with open(STREAM_PROFILES_FILE, "r", encoding="utf-8") as f:
-                profiles = json.load(f)
-        except Exception:
-            pass
-    profiles = [p for p in profiles if p.get("name") != name]
-    atomic_json_write(STREAM_PROFILES_FILE, profiles)
+    def _delete(profiles: list[dict[str, Any]]) -> None:
+        profiles[:] = [p for p in profiles if p.get("name") != name]
+
+    await asyncio.to_thread(update_profiles, STREAM_PROFILES_FILE, _delete)
     return {"status": "ok"}
 
 

@@ -27,6 +27,8 @@ from app.backend.config_store import ConfigUnreadableError, read_config, split_h
 from app.backend.hyperdeck_control import HYPERDECK_PORT
 from app.backend.paths import data_path, program_path
 from app.backend.schedule import sanitize_slate_settings
+from app.backend.stagewire_client import client as stagewire_client
+from app.backend.stagewire_client import router as stagewire_client_router
 from app.backend.stagewire_integration import router as stagewire_integration_router
 from app.backend.utils import app_version, restrict_data_file_permissions, service_info_script, setup_logging
 from app.backend.utils import atomic_json_write as _atomic_json_write
@@ -66,7 +68,9 @@ async def lifespan(app: FastAPI):
     await resume_planned_playback()
     start_background_monitor()
     resume_interrupted_transfers()
+    stagewire_client.start()
     yield
+    await stagewire_client.stop()
     await stop_background_monitor()
 
 
@@ -75,6 +79,7 @@ app = FastAPI(lifespan=lifespan)
 # Authenticated Stagewire integration routes are mounted on both services, so
 # callers need only one base URL even when one of the two UIs is offline.
 app.include_router(stagewire_integration_router)
+app.include_router(stagewire_client_router)
 app.include_router(auth_router)
 app.add_middleware(AccessMiddleware)
 
@@ -1299,6 +1304,13 @@ async def discover_devices():
     # Import your dynamic network scanner function directly here
     from app.backend.discovery import discover_hyperdecks
     return await discover_hyperdecks()
+
+@app.get("/api/deck-states")
+async def get_plain_deck_states() -> dict[str, dict[str, Any]]:
+    """What the decks do now, for the Web Presenter service."""
+    from app.backend.core_daemon import global_deck_state_cache
+    return dict(global_deck_state_cache)
+
 
 @app.get("/api/state")
 async def get_deck_states():

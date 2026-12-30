@@ -42,6 +42,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.backend import core_daemon, discovery, wp_daemon
+from app.backend.device_states import device_states
 from app.backend.hyperdeck_control import (
     HYPERDECK_PORT,
     parse_deck_host_port,
@@ -49,6 +50,7 @@ from app.backend.hyperdeck_control import (
     send_hyperdeck_command,
 )
 from app.backend.paths import data_path
+from app.backend.stream_profiles import load_profiles, update_profiles
 from app.backend.utils import atomic_json_write
 from app.backend.wp_control import WP_PORT
 
@@ -185,16 +187,7 @@ def _hyperdeck_capabilities(model: str) -> list[str]:
 
 def _load_profiles() -> list[dict[str, Any]]:
     """Load the shared stream_profiles.json file, tolerating a missing/corrupt file."""
-    if not os.path.exists(STREAM_PROFILES_FILE):
-        return []
-    try:
-        with open(STREAM_PROFILES_FILE, encoding="utf-8") as fh:
-            data = json.load(fh) or []
-    except Exception:
-        # Never log file contents: profiles can contain stream keys.
-        logger.warning("Could not read stream profiles file")
-        return []
-    return data if isinstance(data, list) else []
+    return load_profiles(STREAM_PROFILES_FILE)
 
 
 def _redacted_profile(slot: int, profile: dict[str, Any]) -> dict[str, Any]:
@@ -350,12 +343,13 @@ async def get_state() -> dict[str, Any]:
 
     Only allow-listed fields are copied out of the caches, so a secret that ever
     lands in a cache entry cannot leak through this endpoint. Fields the current
-    hardware/protocol does not report (dropped frames, disk health, remaining
-    recording time) are present with a ``None`` value rather than omitted.
+    hardware/protocol does not report (dropped frames, disk health) are present
+    with a ``None`` value rather than omitted.
     """
     loaded_config = core_daemon._load_runtime_config()
     config = loaded_config if isinstance(loaded_config, dict) else {}
     devices: list[dict[str, Any]] = []
+    decks, web_presenters = await device_states()
 
     hyperdecks = config.get("hyperdecks") or {}
     if isinstance(hyperdecks, dict):
@@ -363,7 +357,7 @@ async def get_state() -> dict[str, Any]:
             host, _port = parse_deck_host_port(value)
             if not host:
                 continue
-            state = core_daemon.global_deck_state_cache.get(host, {})
+            state = decks.get(host, {})
             transport = state.get("transport_status") or state.get("status") or "Configured"
             devices.append(
                 {
@@ -387,7 +381,7 @@ async def get_state() -> dict[str, Any]:
         host = str(presenter.get("host") or "")
         if not host:
             continue
-        state = wp_daemon.global_presenter_state_cache.get(host, {})
+        state = web_presenters.get(host, {})
         devices.append(
             {
                 "id": f"webpresenter:{host}",
@@ -416,20 +410,7 @@ async def get_streaming_profiles() -> dict[str, Any]:
     return {"profiles": [_redacted_profile(slot, profile) for slot, profile in enumerate(_load_profiles())]}
 
 
-@router.put("/streaming-profiles/{slot}")
-async def put_streaming_profile(slot: int, payload: StreamingProfileUpdate) -> dict[str, Any]:
-    """Create or partially update the profile at positional index ``slot``.
-
-    Secrets are written verbatim to ``stream_profiles.json`` (so the existing
-    Web Presenter apply engine can use them) but the response is redacted.
-    """
-    if slot < 0:
-        raise HTTPException(status_code=400, detail="slot must be a non-negative integer")
-    profiles = _load_profiles()
-    if slot > len(profiles):
-        raise HTTPException(status_code=404, detail="Streaming profile slot not found")
-
-    previous = profiles[slot] if slot < len(profiles) else {}
+def _updated_profile(slot: int, previous: dict[str, Any], payload: StreamingProfileUpdate) -> dict[str, Any]:
     settings = dict(previous.get("settings") or {}) if isinstance(previous.get("settings"), dict) else {}
     updates = payload.model_dump(exclude_unset=True)
 
@@ -447,17 +428,32 @@ async def put_streaming_profile(slot: int, payload: StreamingProfileUpdate) -> d
     settings.setdefault("active_slot", "primary")
 
     name = str(updates.get("name") or previous.get("name") or "").strip() or f"slot_{slot}"
-    profile = {"name": name, "settings": settings}
-    if slot < len(profiles):
-        profiles[slot] = profile
-    else:
-        profiles.append(profile)
-    atomic_json_write(STREAM_PROFILES_FILE, profiles)
+    return {**previous, "name": name, "settings": settings}
+
+
+@router.put("/streaming-profiles/{slot}")
+async def put_streaming_profile(slot: int, payload: StreamingProfileUpdate) -> dict[str, Any]:
+    """Create or partially update the profile at positional index ``slot``.
+
+    Secrets are written verbatim to ``stream_profiles.json`` (so the existing
+    Web Presenter apply engine can use them) but the response is redacted.
+    """
+    if slot < 0:
+        raise HTTPException(status_code=400, detail="slot must be a non-negative integer")
+    saved: dict[str, Any] = {}
+
+    def _save(profiles: list[dict[str, Any]]) -> None:
+        if slot > len(profiles):
+            raise HTTPException(status_code=404, detail="Streaming profile slot not found")
+        saved.update(_updated_profile(slot, profiles[slot] if slot < len(profiles) else {}, payload))
+        profiles[slot:slot + 1] = [saved]
+
+    await asyncio.to_thread(update_profiles, STREAM_PROFILES_FILE, _save)
 
     # Never log the payload (or the name, which a caller could abuse to smuggle
     # a secret) - the slot is the only safe identifier here.
     logger.info("Updated Stagewire streaming profile slot %s", slot)
-    return {"status": "ok", "profile": _redacted_profile(slot, profile)}
+    return {"status": "ok", "profile": _redacted_profile(slot, saved)}
 
 
 # --- Label hand-off --------------------------------------------------------

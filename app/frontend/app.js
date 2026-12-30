@@ -970,6 +970,7 @@ async function refreshDashboard() {
                 </div>
                 ${item.stage ? `<div class="text-xs text-slate-400 mb-2">Stage: ${escHtml(item.stage)}</div>` : ''}
                 ${(item.connected && item.transport_status && String(item.transport_status) !== String(statusLabel)) ? `<div class="text-xs text-slate-300 mb-1">Deck: <span class="text-slate-100">${escHtml(item.transport_status)}</span></div>` : ''}
+                ${(item.connected && Number.isFinite(item.remaining_recording_seconds)) ? `<div class="text-xs mb-1 ${isRecording && item.remaining_recording_seconds < LOW_RECORDING_SECONDS ? 'font-semibold text-amber-300' : 'text-slate-300'}">Room to record: ${escHtml(formatHoursMinutes(item.remaining_recording_seconds))}</div>` : ''}
                 ${item.next_event ? `<div class="text-xs text-slate-300 mb-1">Next event: <span class="text-slate-100" translate="no">${escHtml(item.next_event.planned_title || '–')}</span> (${escHtml(item.next_event.start_time || 'No time')})</div>` : '<div class="text-xs text-slate-500 mb-1">Next event: none</div>'}
                 ${item.matched_event ? `<div class="text-xs mb-2 ${item.auto_selected ? 'text-emerald-300' : 'text-slate-400'}">Event now: ${escHtml(item.matched_event.planned_title)}</div>` : '<div class="text-xs text-slate-500 mb-2">Event now: none</div>'}
                 
@@ -3206,6 +3207,14 @@ function formatDeckModified(value) {
     return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)} ${raw.slice(8, 10)}:${raw.slice(10, 12)}:${raw.slice(12, 14)}`;
 }
 
+// A card with less room than this is about to run full.
+const LOW_RECORDING_SECONDS = 15 * 60;
+
+function formatHoursMinutes(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 function formatEtaSeconds(value) {
     const seconds = Number.parseInt(value, 10);
     if (!Number.isFinite(seconds) || seconds < 0) return '';
@@ -3936,6 +3945,7 @@ const DIALOG_CLOSERS = {
     'wp-presenter-modal': closeWpPresenterModal,
     'wp-ap-modal': wpCloseApModal,
     'password-modal': closePasswordModal,
+    'stagewire-modal': closeStagewireModal,
     'guide-modal': closeGuideModal,
     'settings-groups-modal': closeSettingsGroupsModal,
     'deck-recordings-modal': closeDeckRecordings,
@@ -4285,6 +4295,173 @@ async function setUpPasswordButton() {
 async function logOut() {
     await fetch('/api/auth/logout', { method: 'POST' });
     window.location.replace('/');
+}
+
+// --- Stagewire ---
+let stagewireStatus = {};
+let stagewireTimer = null;
+let stagewireSearch = 0;
+
+async function stagewireCall(path = '', payload = undefined) {
+    let res;
+    try {
+        res = await hdFetch(`/api/stagewire${path}`, payload === undefined ? {} : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+    } catch (_) {
+        throw new Error('The server cannot be reached.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `The server answered ${res.status}.`);
+    return data;
+}
+
+function openStagewireModal() {
+    document.getElementById('stagewire-modal').classList.remove('hidden');
+    stagewireStatus = {};
+    document.getElementById('stagewire-search').value = '';
+    refreshStagewire();
+    stagewireTimer = setInterval(refreshStagewire, 2000);
+}
+
+function closeStagewireModal() {
+    clearInterval(stagewireTimer);
+    document.getElementById('stagewire-modal').classList.add('hidden');
+}
+
+async function refreshStagewire() {
+    try {
+        renderStagewire(await stagewireCall());
+    } catch (e) {
+        showStagewireProblem(e.message);
+    }
+}
+
+function showStagewireProblem(text) {
+    const el = document.getElementById('stagewire-problem');
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+}
+
+function renderStagewire(status) {
+    const before = stagewireStatus;
+    stagewireStatus = status;
+    for (const step of ['off', 'waiting', 'on']) {
+        document.getElementById(`stagewire-${step}`).classList.toggle('hidden', step !== status.step);
+    }
+    // A mistake in the address stays on screen until the next try.
+    if (status.problem || status.step !== 'off' || before.step !== 'off') showStagewireProblem(status.problem);
+
+    if (status.step === 'off' && before.step !== 'off') {
+        const address = document.getElementById('stagewire-address');
+        address.value ||= status.address;
+        address.focus();
+    }
+    document.getElementById('stagewire-code').textContent = status.code;
+    if (status.link) document.getElementById('stagewire-link').href = status.link;
+
+    if (status.step !== 'on') return;
+    const job = status.job;
+    const lines = [
+        `<div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full ${status.connected ? 'bg-emerald-500' : 'bg-amber-500'}" aria-hidden="true"></span><span>${status.connected ? 'Connected to Stagewire' : 'Connecting to Stagewire'}</span><span class="text-xs text-slate-500" translate="no">${escHtml(status.address)}</span></div>`,
+        job
+            ? `<div>Job: <span class="font-semibold text-slate-100" translate="no">${escHtml(job.title)}</span></div>`
+            : '<div>Choose the job that you work on.</div>',
+    ];
+    if (job && status.plan_at) {
+        lines.push(status.destinations
+            ? `<div class="text-xs text-slate-400">Stream destinations from Stagewire: ${status.destinations}. They are among the stream profiles on the Web Presenter tab.</div>`
+            : '<div class="text-xs text-slate-400">This job has no stream destinations in Stagewire yet.</div>');
+    }
+    if (!status.signed_in) lines.push('<div class="text-xs text-slate-400">Sign in again to choose another job.</div>');
+    const html = lines.join('');
+    const el = document.getElementById('stagewire-status');
+    if (el.dataset.html !== html) {
+        el.innerHTML = html;
+        el.dataset.html = html;
+    }
+    document.getElementById('stagewire-choose').classList.toggle('hidden', !status.signed_in);
+    document.getElementById('btn-stagewire-again').classList.toggle('hidden', status.signed_in);
+    if (status.signed_in && !(before.step === 'on' && before.signed_in)) loadStagewireJobs();
+    if (before.step && (before.destinations !== status.destinations || before.job?.id !== job?.id)) loadWpProfiles();
+}
+
+async function connectStagewire(event) {
+    event?.preventDefault();
+    const button = document.getElementById('btn-stagewire-connect');
+    button.disabled = true;
+    try {
+        const address = event ? document.getElementById('stagewire-address').value : stagewireStatus.address;
+        renderStagewire(await stagewireCall('/connect', { address }));
+    } catch (e) {
+        showStagewireProblem(e.message);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function cancelStagewire() {
+    try {
+        renderStagewire(await stagewireCall('/cancel', {}));
+    } catch (e) {
+        showStagewireProblem(e.message);
+    }
+}
+
+function searchStagewireJobs() {
+    clearTimeout(stagewireSearch);
+    stagewireSearch = setTimeout(loadStagewireJobs, 300);
+}
+
+async function loadStagewireJobs() {
+    const list = document.getElementById('stagewire-jobs');
+    const search = document.getElementById('stagewire-search').value;
+    let jobs;
+    try {
+        jobs = await stagewireCall(`/jobs?search=${encodeURIComponent(search)}`);
+    } catch (e) {
+        showStagewireProblem(e.message);
+        return;
+    }
+    // A slower answer to an earlier search.
+    if (search !== document.getElementById('stagewire-search').value) return;
+    list.innerHTML = jobs.length ? jobs.map(job => `
+        <button type="button" onclick="chooseStagewireJob(${jsArg(job.id)}, ${jsArg(job.title)})" class="block w-full rounded px-2 py-1.5 text-left hover:bg-slate-800 cursor-pointer" translate="no">
+            <span class="text-slate-100">${escHtml(job.title)}</span>
+            <span class="ml-2 text-xs text-slate-500">${escHtml([job.date, job.venue].filter(Boolean).join(' · '))}</span>
+        </button>`).join('') : '<div class="px-2 text-slate-500">No jobs found.</div>';
+}
+
+async function chooseStagewireJob(id, title) {
+    if (id === stagewireStatus.job?.id) return;
+    if (stagewireStatus.job && stagewireStatus.destinations && !await askUser(
+        `Change to ${title}? The stream profiles from ${stagewireStatus.job.title} are removed. A running stream goes on.`,
+        { confirmLabel: 'Change job' },
+    )) return;
+    try {
+        renderStagewire(await stagewireCall('/job', { id }));
+    } catch (e) {
+        showStagewireProblem(e.message);
+    }
+}
+
+async function disconnectStagewire() {
+    if (!await askUser(
+        'Disconnect from Stagewire? The stream profiles that came from it are removed. A running stream goes on.',
+        { confirmLabel: 'Disconnect', danger: true },
+    )) return;
+    try {
+        const status = await stagewireCall('/disconnect', {});
+        renderStagewire(status);
+        loadWpProfiles();
+        if (!status.removed_there) {
+            showToast('Disconnected. Also remove HyperDeck Tools under Link utilities in Stagewire.', 'warning', 10000);
+        }
+    } catch (e) {
+        showStagewireProblem(e.message);
+    }
 }
 
 function openPasswordModal() {
@@ -5348,6 +5525,7 @@ async function loadWpProfiles() {
                         <div class="flex-1 min-w-0">
                             <span class="text-slate-100" translate="no">${escHtml(p.name)}</span>
                             <span class="text-xs text-slate-500 ml-2">${escHtml(desc)}</span>
+                            ${p.stagewire ? '<span class="ml-2 text-xs text-brand-400">From Stagewire</span>' : ''}
                         </div>
                         <div class="flex gap-1 ml-2 shrink-0">
                             <button onclick="wpOpenApplyProfilePopup(${jsArg(p.name)})" class="ec-btn ec-btn--soft ec-btn--sm">Apply ▸</button>
