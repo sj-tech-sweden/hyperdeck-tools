@@ -1,5 +1,19 @@
 # Release Notes
 
+## [0.7.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.6.0...v0.7.0) (2026-12-31)
+
+
+### Features
+
+* connect directly to Stagewire ([#253](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/253)) ([e31ab02](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/e31ab023516d89b236c00e56b496303f4f774a90))
+
+
+### Bug Fixes
+
+* finish the smaller points of the fourth review ([#247](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/247)) ([b4aa627](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/b4aa627c0aa1d1a06825b35942b17849d00c3b20))
+* **hyperdeck:** always give recordings their file extension, and add end-to-end tests ([#243](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/243)) ([5f3b108](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/5f3b10857e130cff6a214e2aa1ca4072ad9f0dc9))
+* protect recordings, saved passwords and live streams from mistakes ([#245](https://github.com/sj-tech-sweden/hyperdeck-tools/issues/245)) ([eea3bbe](https://github.com/sj-tech-sweden/hyperdeck-tools/commit/eea3bbe351e626255d3d3310209f6d180aadac17))
+
 ## [0.6.0](https://github.com/sj-tech-sweden/hyperdeck-tools/compare/v0.5.1...v0.6.0) (2026-12-25)
 
 
