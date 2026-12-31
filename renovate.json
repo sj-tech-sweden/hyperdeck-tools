@@ -3,5 +3,18 @@
   "extends": [
     "config:recommended"
   ],
-  "semanticCommits": "enabled"
+  "semanticCommits": "enabled",
+  "timezone": "Europe/Stockholm",
+  "packageRules": [
+    {
+      "description": "One pull request a week, early Monday, for all Python packages. Major versions still get their own.",
+      "matchManagers": [
+        "pip_requirements"
+      ],
+      "groupName": "backend dependencies",
+      "schedule": [
+        "* 0-5 * * 1"
+      ]
+    }
+  ]
 }
